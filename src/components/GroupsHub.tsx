@@ -19,6 +19,7 @@ import { getTranslations, translateRole, type AppLang } from '../lib/i18n';
 import { PWAInstallButton } from './PWAInstall';
 import { NotificationBellButton } from './NotificationBellButton';
 import { LanguageToggleButton } from './LanguageToggleButton';
+import { WebsiteQrCard } from './WebsiteQrCard';
 
 interface GroupsHubProps {
   user: User;
@@ -56,6 +57,7 @@ export function GroupsHub({
   const t = getTranslations(effectiveLang);
 
   const [showCreate, setShowCreate] = useState(false);
+  const [showWebsiteQr, setShowWebsiteQr] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
   const [creating, setCreating] = useState(false);
@@ -152,17 +154,27 @@ export function GroupsHub({
           </div>
 
           {canCreateGroup && (
-            <button
-              type="button"
-              onClick={() => {
-                setCreateError(null);
-                setShowCreate(true);
-              }}
-              className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-[#0B6A6C] text-white text-sm font-semibold hover:bg-[#085456] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="w-4 h-4" />
-              Create Lab Group
-            </button>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setShowWebsiteQr(true)}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-white border border-[#0B6A6C]/35 text-[#0B6A6C] text-sm font-semibold hover:bg-[#E8F3F3] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <QrCode className="w-4 h-4" />
+                Website QR
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCreateError(null);
+                  setShowCreate(true);
+                }}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-[#0B6A6C] text-white text-sm font-semibold hover:bg-[#085456] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+                Create Lab Group
+              </button>
+            </div>
           )}
         </section>
 
@@ -394,6 +406,23 @@ export function GroupsHub({
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Exclusive Owner: Main Website QR Modal */}
+      {canCreateGroup && showWebsiteQr && (
+        <div
+          dir="ltr"
+          lang="en"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#112426]/50 backdrop-blur-sm p-4"
+          onClick={() => setShowWebsiteQr(false)}
+        >
+          <div className="w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <WebsiteQrCard
+              title="LabPass Website QR"
+              subtitle="Opens the main site so anyone can join any lab section"
+              onClose={() => setShowWebsiteQr(false)}
+            />
           </div>
         </div>
       )}

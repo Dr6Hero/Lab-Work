@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated LabPass user profile.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "Membership": {
+      "title": "Membership",
+      "description": "User group membership summary for fast hub listing.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "visitor"] },
+        "joinCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "groupName", "role", "joinCode", "joinedAt", "updatedAt"]
+    },
+    "JoinCode": {
+      "title": "JoinCode",
+      "description": "Visitor join code lookup document (get only, non-listable).",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "groupName", "createdBy", "createdAt"]
+    },
+    "AdminInvite": {
+      "title": "AdminInvite",
+      "description": "Admin invite code lookup document (get only, non-listable).",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "groupName", "createdBy", "createdAt"]
+    },
+    "Group": {
+      "title": "Group",
+      "description": "Lab group workspace supporting up to 5 admins and unlimited visitors.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "joinCode": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "adminUids": { "type": "array", "description": "1 to 5 admin UIDs" },
+        "adminCount": { "type": "integer", "description": "1 to 5" },
+        "memberCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "description", "joinCode", "adminUids", "adminCount", "memberCount", "createdAt", "updatedAt"]
+    },
+    "GroupMember": {
+      "title": "GroupMember",
+      "description": "Authoritative group membership and role record.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "visitor"] },
+        "joinCode": { "type": "string", "maxLength": 32 },
+        "inviteCode": { "type": "string", "maxLength": 32 },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "groupId", "displayName", "role", "joinedAt", "updatedAt"]
+    },
+    "LabResult": {
+      "title": "LabResult",
+      "description": "Clinical lab result record searchable by token.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fileNumber": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "fileNumberLower": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "patientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "patientNameLower": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "searchTokens": { "type": "array", "description": "1 to 24 lowercase search tokens" },
+        "testName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["NORMAL", "ATTENTION", "CRITICAL", "PENDING"] },
+        "summary": { "type": "string", "maxLength": 1000 },
+        "metrics": { "type": "array", "description": "0 to 25 maps of {name, value, unit, referenceRange, flag}" },
+        "testDate": { "type": "string", "maxLength": 32 },
+        "attachmentCount": { "type": "integer", "description": "0 to 3" },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "fileNumber", "fileNumberLower", "patientName", "patientNameLower", "searchTokens", "testName", "category", "status", "summary", "metrics", "testDate", "attachmentCount", "uploadedBy", "uploadedByName", "createdAt", "updatedAt"]
+    },
+    "Attachment": {
+      "title": "Attachment",
+      "description": "Compressed JPEG lab result photo attachment.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "resultId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fileName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "mimeType": { "type": "string", "enum": ["image/jpeg"] },
+        "base64Data": { "type": "string", "maxLength": 760000 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "resultId", "fileName", "mimeType", "base64Data", "uploadedBy", "createdAt"]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Owner-only broadcast notification visible to all signed-in users.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 1000 },
+        "priority": { "type": "string", "enum": ["NORMAL", "IMPORTANT", "URGENT"] },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "priority", "senderUid", "senderName", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "User profiles keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/memberships/{groupId}": {
+      "schema": { "$ref": "#/entities/Membership" },
+      "description": "Joined lab groups for a user."
+    },
+    "/join_codes/{joinCode}": {
+      "schema": { "$ref": "#/entities/JoinCode" },
+      "description": "Direct lookup visitor join codes (get only, non-listable)."
+    },
+    "/admin_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/AdminInvite" },
+      "description": "Direct lookup admin invite codes (get only, non-listable)."
+    },
+    "/groups/{groupId}": {
+      "schema": { "$ref": "#/entities/Group" },
+      "description": "Lab group workspaces."
+    },
+    "/groups/{groupId}/members/{userId}": {
+      "schema": { "$ref": "#/entities/GroupMember" },
+      "description": "Members and roles within a lab group."
+    },
+    "/groups/{groupId}/lab_results/{resultId}": {
+      "schema": { "$ref": "#/entities/LabResult" },
+      "description": "Lab result records inside a group."
+    },
+    "/groups/{groupId}/lab_results/{resultId}/attachments/{attachmentId}": {
+      "schema": { "$ref": "#/entities/Attachment" },
+      "description": "Compressed JPEG photo attachments (max 3 per result)."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "Owner-only broadcast announcements readable by all signed-in users."
+    }
+  }
+}

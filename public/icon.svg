@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <rect width="512" height="512" rx="112" fill="#0B6A6C"/>
+  <rect x="86" y="86" width="340" height="340" rx="56" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="10"/>
+  <!-- Corner scanner brackets -->
+  <path d="M138 190v-28a24 24 0 0 1 24-24h28M374 190v-28a24 24 0 0 0-24-24h-28M138 322v28a24 24 0 0 0 24 24h28M374 322v28a24 24 0 0 1-24 24h-28" fill="none" stroke="#FFFFFF" stroke-width="24" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Clean clinical cross & pass bars -->
+  <rect x="234" y="176" width="44" height="112" rx="12" fill="#FFFFFF"/>
+  <rect x="200" y="210" width="112" height="44" rx="12" fill="#FFFFFF"/>
+  <rect x="184" y="316" width="144" height="22" rx="11" fill="#8FE3E4"/>
+</svg>

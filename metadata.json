@@ -1,0 +1,6 @@
+{
+  "name": "LabPass",
+  "description": "Clinical lab results pass and QR/barcode sharing web app for iPhone Safari and desktop.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

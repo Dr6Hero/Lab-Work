@@ -96,6 +96,13 @@ export interface WorkstationInviteDoc {
   createdAt: FirestoreTimestamp;
 }
 
+export interface PublicGroupEntry {
+  groupId: string;
+  name: string;
+  isLocked: boolean;
+  updatedAt?: FirestoreTimestamp;
+}
+
 export interface LabGroup {
   id: string;
   ownerId: string;

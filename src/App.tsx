@@ -37,6 +37,7 @@ import {
   joinGroupAsWorkstation,
   subscribeAnnouncements,
   subscribeMemberships,
+  syncPublicGroupsDirectory,
   upsertUserProfile,
 } from './services/labpassService';
 import {
@@ -240,6 +241,19 @@ function LabPassApp() {
     );
     return unsub;
   }, [user, isOwner]);
+
+  // Keep public_groups directory synced for all existing owner groups so single wall QR search works immediately
+  const syncedGroupsKeyRef = useRef('');
+  useEffect(() => {
+    if (!user || !isOwner || memberships.length === 0) return;
+    const key = memberships
+      .map((m) => `${m.groupId}:${m.groupName}`)
+      .sort()
+      .join('|');
+    if (key === syncedGroupsKeyRef.current) return;
+    syncedGroupsKeyRef.current = key;
+    void syncPublicGroupsDirectory(user, memberships);
+  }, [user, isOwner, memberships]);
 
   useEffect(() => {
     if (!authReady || !user) {

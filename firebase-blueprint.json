@@ -64,6 +64,18 @@
       },
       "required": ["groupId", "groupName", "createdBy", "createdAt"]
     },
+    "PublicGroup": {
+      "title": "PublicGroup",
+      "description": "Public directory entry containing only lab group name and lock status so patients can search directly from a single QR code.",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "isLocked": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "name", "isLocked", "updatedAt"]
+    },
     "Group": {
       "title": "Group",
       "description": "Lab group workspace supporting up to 5 admins and unlimited visitors.",
@@ -172,6 +184,10 @@
     "/workstation_invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/WorkstationInvite" },
       "description": "Direct lookup read-only lab laptop workstation invite codes (get only, non-listable)."
+    },
+    "/public_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/PublicGroup" },
+      "description": "Public directory of lab group names and lock status for direct single-QR patient search."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/Group" },

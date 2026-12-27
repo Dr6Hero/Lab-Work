@@ -47,6 +47,7 @@ import {
   type MemberRole,
   type Membership,
   type PatientType,
+  type PublicGroupEntry,
   type WorkstationInviteDoc,
 } from '../types';
 import {
@@ -302,6 +303,12 @@ export async function createLabGroup(
     groupName: cleanName,
     createdBy: user.uid,
     createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'public_groups', groupId), {
+    groupId,
+    name: cleanName,
+    isLocked: false,
+    updatedAt: serverTimestamp(),
   });
 
   try {
@@ -1879,12 +1886,114 @@ export async function toggleGroupLock(
 
   const path = `groups/${groupId}`;
   try {
-    await updateDoc(doc(db, 'groups', groupId), {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'groups', groupId), {
       isLocked: nextLocked,
       updatedAt: serverTimestamp(),
     });
+    batch.set(
+      doc(db, 'public_groups', groupId),
+      {
+        groupId,
+        isLocked: nextLocked,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribePublicGroups(
+  onData: (groups: PublicGroupEntry[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const path = 'public_groups';
+  const q = query(collection(db, 'public_groups'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => {
+          const data = d.data() as Partial<PublicGroupEntry>;
+          return {
+            groupId: data.groupId || d.id,
+            name: (data.name || '').trim(),
+            isLocked: Boolean(data.isLocked),
+            updatedAt: data.updatedAt,
+          };
+        })
+        .filter((g) => Boolean(g.groupId) && Boolean(g.name))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
+/**
+ * Ensures every existing group owned by the verified owner appears in public_groups
+ * so patients can search directly from the single wall QR code without joining groups.
+ */
+export async function syncPublicGroupsDirectory(
+  user: User,
+  memberships: Membership[]
+): Promise<void> {
+  if (!isVerifiedOwner(user) || memberships.length === 0) return;
+  try {
+    const existingSnap = await getDocs(query(collection(db, 'public_groups'), limit(100)));
+    const existingMap = new Map<string, Partial<PublicGroupEntry>>();
+    existingSnap.docs.forEach((d) => {
+      existingMap.set(d.id, d.data() as Partial<PublicGroupEntry>);
+    });
+
+    const batch = writeBatch(db);
+    let pending = 0;
+
+    for (const m of memberships) {
+      if (!m.groupId || !m.groupName) continue;
+      const existing = existingMap.get(m.groupId);
+      if (existing && existing.name === m.groupName && typeof existing.isLocked === 'boolean') {
+        continue;
+      }
+      let isLocked = Boolean(existing?.isLocked);
+      let resolvedName = m.groupName;
+      try {
+        const gSnap = await getDoc(doc(db, 'groups', m.groupId));
+        if (!gSnap.exists()) continue;
+        const gData = gSnap.data() as Partial<LabGroup>;
+        isLocked = Boolean(gData.isLocked);
+        if (gData.name) resolvedName = gData.name;
+      } catch {
+        // skip unreadable doc
+        continue;
+      }
+      batch.set(
+        doc(db, 'public_groups', m.groupId),
+        {
+          groupId: m.groupId,
+          name: resolvedName,
+          isLocked,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+      pending += 1;
+    }
+
+    if (pending > 0) {
+      await batch.commit();
+    }
+  } catch (err) {
+    console.warn('Could not backfill public_groups directory:', err);
   }
 }
 
@@ -1960,6 +2069,7 @@ export async function deleteLabGroupPermanently(
       finalBatch.delete(doc(db, 'join_codes', group.joinCode));
     }
     finalBatch.delete(doc(db, 'users', user.uid, 'memberships', groupId));
+    finalBatch.delete(doc(db, 'public_groups', groupId));
     finalBatch.delete(doc(db, 'groups', groupId));
     await finalBatch.commit();
   } catch (error) {

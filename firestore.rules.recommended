@@ -124,6 +124,12 @@ service cloud.firestore {
       allow create, delete: if isOwner();
     }
 
+    // Public Lab Group Directory (names & lock status only — NO join codes, emails, or admin UIDs)
+    match /public_groups/{groupId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isOwner();
+    }
+
     // Targeted Announcements & Automatic Alerts
     match /announcements/{announcementId} {
       allow read: if isSignedIn();
@@ -202,11 +208,16 @@ service cloud.firestore {
 
       // Lab Results
       match /lab_results/{resultId} {
-        allow read: if isOwner()
+        allow get: if isOwner()
           || isGroupAdmin(groupId)
           || isGroupDoctor(groupId)
           || isGroupWorkstation(groupId)
-          || (isMember(groupId) && groupNotLocked(groupId));
+          || (isSignedIn() && groupNotLocked(groupId));
+        allow list: if isOwner()
+          || isGroupAdmin(groupId)
+          || isGroupDoctor(groupId)
+          || isGroupWorkstation(groupId)
+          || (isSignedIn() && groupNotLocked(groupId) && request.query.limit <= 50);
         allow create, update, delete: if isOwner() || isGroupAdmin(groupId);
 
         // Result Paper Photos
@@ -215,7 +226,7 @@ service cloud.firestore {
             || isGroupAdmin(groupId)
             || isGroupDoctor(groupId)
             || isGroupWorkstation(groupId)
-            || (isMember(groupId) && groupNotLocked(groupId));
+            || (isSignedIn() && groupNotLocked(groupId));
           allow create, delete: if isOwner() || isGroupAdmin(groupId);
           allow update: if false;
         }
@@ -226,7 +237,7 @@ service cloud.firestore {
             || isGroupAdmin(groupId)
             || isGroupDoctor(groupId)
             || isGroupWorkstation(groupId)
-            || (isMember(groupId) && groupNotLocked(groupId));
+            || (isSignedIn() && groupNotLocked(groupId));
           allow create: if isDoctorOrOwner(groupId)
             && request.resource.data.authorUid == request.auth.uid;
           allow delete: if isOwner()

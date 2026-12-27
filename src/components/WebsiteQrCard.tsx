@@ -14,8 +14,8 @@ interface WebsiteQrCardProps {
 }
 
 export function WebsiteQrCard({
-  title = 'Single Patient QR',
-  subtitle = 'Opens Search directly after sign-in — filter by group anytime',
+  title = 'One Wall QR for All Patients',
+  subtitle = 'Scan once, sign in, and type name or file # — no group code needed',
   className = '',
   onClose,
 }: WebsiteQrCardProps) {

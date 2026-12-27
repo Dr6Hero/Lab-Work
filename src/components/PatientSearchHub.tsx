@@ -13,8 +13,12 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import type { LabResult, Membership, PatientGroup } from '../types';
-import { searchLabResultsByToken } from '../services/labpassService';
+import type { LabAttachment, LabResult, Membership, PatientGroup, PublicGroupEntry } from '../types';
+import {
+  fetchAttachments,
+  searchLabResultsByToken,
+  subscribePublicGroups,
+} from '../services/labpassService';
 import { extractFriendlyErrorMessage, isPermissionDeniedError } from '../lib/firebase';
 import {
   formatTestDate,
@@ -60,6 +64,8 @@ export function PatientSearchHub({
   onSignOut,
 }: PatientSearchHubProps) {
   const t = getTranslations(lang);
+  const [publicGroups, setPublicGroups] = useState<PublicGroupEntry[]>([]);
+  const [loadingPublicGroups, setLoadingPublicGroups] = useState(true);
   const [selectedGroupId, setSelectedGroupId] = useState<string>('ALL');
   const [queryText, setQueryText] = useState('');
   const [searching, setSearching] = useState(false);
@@ -71,47 +77,80 @@ export function PatientSearchHub({
   const [printingPatient, setPrintingPatient] = useState<{
     groupName: string;
     group: PatientGroup;
+    attachments: LabAttachment[];
   } | null>(null);
+  const [loadingPrintKey, setLoadingPrintKey] = useState<string | null>(null);
 
-  // If the selected group disappears from memberships, reset to ALL
+  // Subscribe to all lab groups in the public directory (unlocked groups are searchable immediately)
+  useEffect(() => {
+    setLoadingPublicGroups(true);
+    const unsub = subscribePublicGroups(
+      (items) => {
+        setPublicGroups(items);
+        setLoadingPublicGroups(false);
+      },
+      () => {
+        setLoadingPublicGroups(false);
+      }
+    );
+    return unsub;
+  }, []);
+
+  // Merge unlocked public groups + user memberships (deduped by groupId)
+  const searchableGroups = useMemo(() => {
+    const map = new Map<string, { groupId: string; groupName: string }>();
+    for (const pg of publicGroups) {
+      if (!pg.isLocked && pg.groupId && pg.name) {
+        map.set(pg.groupId, { groupId: pg.groupId, groupName: pg.name });
+      }
+    }
+    for (const m of memberships) {
+      if (m.groupId && m.groupName && !map.has(m.groupId)) {
+        map.set(m.groupId, { groupId: m.groupId, groupName: m.groupName });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.groupName.localeCompare(b.groupName));
+  }, [publicGroups, memberships]);
+
+  // If the selected group disappears, reset to ALL
   useEffect(() => {
     if (
       selectedGroupId !== 'ALL' &&
-      !memberships.some((m) => m.groupId === selectedGroupId)
+      !searchableGroups.some((g) => g.groupId === selectedGroupId)
     ) {
       setSelectedGroupId('ALL');
     }
-  }, [memberships, selectedGroupId]);
+  }, [searchableGroups, selectedGroupId]);
 
   const groupNameMap = useMemo(() => {
     const out: Record<string, string> = {};
-    memberships.forEach((m) => {
-      out[m.groupId] = m.groupName;
+    searchableGroups.forEach((g) => {
+      out[g.groupId] = g.groupName;
     });
     return out;
-  }, [memberships]);
+  }, [searchableGroups]);
 
   const runSearch = async (e?: React.FormEvent, overrideGroupId?: string) => {
     if (e) e.preventDefault();
     const cleaned = queryText.trim();
     if (!cleaned) return;
-    if (memberships.length === 0) return;
+    if (searchableGroups.length === 0) return;
 
     const scopeId = overrideGroupId ?? selectedGroupId;
     const targets =
       scopeId === 'ALL'
-        ? memberships
-        : memberships.filter((m) => m.groupId === scopeId);
+        ? searchableGroups
+        : searchableGroups.filter((g) => g.groupId === scopeId);
 
     setSearching(true);
     setHasSearched(true);
     setError(null);
     try {
       const chunks = await Promise.all(
-        targets.map(async (m) => {
+        targets.map(async (g) => {
           try {
-            const list = await searchLabResultsByToken(m.groupId, cleaned);
-            return list.map((r) => ({ ...r, groupName: m.groupName }));
+            const list = await searchLabResultsByToken(g.groupId, cleaned);
+            return list.map((r) => ({ ...r, groupName: g.groupName }));
           } catch (err) {
             if (isPermissionDeniedError(err)) return [] as ScopedResult[];
             throw err;
@@ -138,6 +177,21 @@ export function PatientSearchHub({
     if (hasSearched && queryText.trim()) {
       void runSearch(undefined, nextId);
     }
+  };
+
+  const handlePrintPatient = async (key: string, groupId: string, groupName: string, pg: PatientGroup) => {
+    setLoadingPrintKey(key);
+    let attachments: LabAttachment[] = [];
+    try {
+      if ((pg.latest.attachmentCount || 0) > 0) {
+        attachments = await fetchAttachments(groupId, pg.latest.id);
+      }
+    } catch {
+      attachments = [];
+    } finally {
+      setLoadingPrintKey(null);
+    }
+    setPrintingPatient({ groupName, group: pg, attachments });
   };
 
   // Build grouped results keeping groupId separated so visits from different labs don't collide
@@ -238,48 +292,48 @@ export function PatientSearchHub({
         {/* Heading */}
         <section>
           <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#112426]">
-            {t.isAr ? 'ابحث عن نتائج تحاليلك' : 'Find your lab results'}
+            {t.isAr ? 'ابحث عن نتيجتك مباشرة' : 'Search your lab results'}
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#526669]">
             {t.isAr
-              ? 'اكتب اسم المريض أو رقم الملف للبحث في مجموعاتك فوراً، أو حدّد مجموعة معينة.'
-              : 'Enter a patient name or file number to search across your lab groups, or pick one group below.'}
+              ? 'اكتب اسمك أو رقم الملف فقط — يتم البحث تلقائياً في كل أقسام المختبر بدون الحاجة للانضمام لأي مجموعة.'
+              : 'Just type your name or file number — we search every unlocked lab section automatically without requiring a group code.'}
           </p>
         </section>
 
-        {loadingMemberships ? (
+        {loadingMemberships && loadingPublicGroups ? (
           <div className="bg-white border border-[#DDE5E5] rounded-2xl p-10 flex items-center justify-center gap-2 text-sm text-[#526669]">
             <Loader2 className="w-4 h-4 animate-spin text-[#0B6A6C]" />
-            {t.loadingGroups}
+            {t.loading}
           </div>
-        ) : memberships.length === 0 ? (
+        ) : searchableGroups.length === 0 ? (
           <section className="bg-white border border-[#DDE5E5] rounded-2xl p-6 text-center space-y-4">
             <div className="w-12 h-12 rounded-2xl bg-[#E8F3F3] text-[#0B6A6C] flex items-center justify-center mx-auto">
-              <QrCode className="w-6 h-6" />
+              <Search className="w-6 h-6" />
             </div>
             <div>
               <h2 className="text-base font-bold text-[#112426]">
-                {t.isAr ? 'انضم إلى مختبرك أولاً للبحث' : 'Join your lab group to search'}
+                {t.isAr ? 'البحث المباشر غير جاهز بعد' : 'Direct search is not ready yet'}
               </h2>
               <p className="mt-1 text-xs text-[#526669] max-w-sm mx-auto leading-relaxed">
                 {t.isAr
-                  ? 'امسح باركود المختبر أو أدخل الرمز مرة واحدة، وبعدها سيفتح لك البحث مباشرة في كل زيارة.'
-                  : 'Scan your lab barcode or enter the join code once — after that, Search opens straight away every time.'}
+                  ? 'لا توجد أقسام مفتوحة للبحث حالياً. يرجى المحاولة بعد قليل أو استخدام رمز الدعوة إن كان لديك.'
+                  : 'No lab sections are open for direct search yet. Please check back shortly or enter an invite code if you have one.'}
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3">
               <button
                 type="button"
                 onClick={onOpenScanner}
-                className="min-h-[46px] px-5 rounded-xl bg-[#0B6A6C] text-white text-sm font-semibold hover:bg-[#085456] inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] inline-flex items-center gap-2 cursor-pointer"
               >
-                <QrCode className="w-4 h-4" />
+                <QrCode className="w-4 h-4 text-[#0B6A6C]" />
                 {t.scanQrTitle}
               </button>
               <button
                 type="button"
                 onClick={onOpenEnterCode}
-                className="min-h-[46px] px-5 rounded-xl bg-[#F4F7F7] text-[#112426] text-sm font-semibold hover:bg-[#E7EDED] inline-flex items-center gap-2 cursor-pointer"
+                className="min-h-[44px] px-4 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] inline-flex items-center gap-2 cursor-pointer"
               >
                 <KeyRound className="w-4 h-4 text-[#0B6A6C]" />
                 {t.enterCodeTitle}
@@ -288,7 +342,7 @@ export function PatientSearchHub({
           </section>
         ) : (
           <>
-            {/* Search Box + Group Filter Chips */}
+            {/* Search Box + Optional Group Filter Chips */}
             <section className="bg-white border border-[#DDE5E5] rounded-2xl p-4 sm:p-5 space-y-4">
               <form onSubmit={(e) => void runSearch(e)} className="flex items-center gap-2">
                 <div className="relative flex-1 min-w-0">
@@ -321,59 +375,69 @@ export function PatientSearchHub({
                 </button>
               </form>
 
-              {/* Group filter chips */}
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold text-[#6E8285]">
-                  {t.isAr ? 'البحث حسب المجموعة:' : 'Filter by group:'}
-                </p>
-                <div className="flex items-center gap-2 overflow-x-auto pb-1">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectGroupFilter('ALL')}
-                    className={`min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                      selectedGroupId === 'ALL'
-                        ? 'bg-[#0B6A6C] text-white'
-                        : 'bg-[#F4F7F7] text-[#526669] hover:bg-[#E7EDED]'
-                    }`}
-                  >
-                    {t.isAr ? 'كل المجموعات' : 'All my groups'}
-                  </button>
-                  {memberships.map((m) => (
+              {/* Optional group filter buttons */}
+              {searchableGroups.length > 1 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-semibold text-[#6E8285]">
+                    {t.isAr ? 'تصفية اختيارية حسب القسم:' : 'Optional filter by section:'}
+                  </p>
+                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                     <button
-                      key={m.groupId}
                       type="button"
-                      onClick={() => handleSelectGroupFilter(m.groupId)}
-                      className={`min-h-[36px] px-3.5 rounded-full text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        selectedGroupId === m.groupId
+                      onClick={() => handleSelectGroupFilter('ALL')}
+                      className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                        selectedGroupId === 'ALL'
                           ? 'bg-[#0B6A6C] text-white'
                           : 'bg-[#F4F7F7] text-[#526669] hover:bg-[#E7EDED]'
                       }`}
                     >
-                      {m.groupName}
+                      {t.isAr ? 'الكل' : 'All sections'}
                     </button>
-                  ))}
+                    {searchableGroups.map((g) => (
+                      <button
+                        key={g.groupId}
+                        type="button"
+                        onClick={() => handleSelectGroupFilter(g.groupId)}
+                        className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                          selectedGroupId === g.groupId
+                            ? 'bg-[#0B6A6C] text-white'
+                            : 'bg-[#F4F7F7] text-[#526669] hover:bg-[#E7EDED]'
+                        }`}
+                      >
+                        {g.groupName}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </section>
 
-            {/* Quick Join Bar */}
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenScanner}
-                className="min-h-[38px] px-3.5 rounded-xl bg-white border border-[#DDE5E5] text-xs font-semibold text-[#112426] hover:border-[#0B6A6C]/40 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <QrCode className="w-3.5 h-3.5 text-[#0B6A6C]" />
-                {t.scanQrTitle}
-              </button>
-              <button
-                type="button"
-                onClick={onOpenEnterCode}
-                className="min-h-[38px] px-3.5 rounded-xl bg-white border border-[#DDE5E5] text-xs font-semibold text-[#112426] hover:border-[#0B6A6C]/40 inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <KeyRound className="w-3.5 h-3.5 text-[#0B6A6C]" />
-                {t.enterCodeTitle}
-              </button>
+            {/* Quiet optional staff/invite links */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E8285]">
+              <span>
+                {t.isAr
+                  ? 'هل لديك رمز دعوة للطاقم أو الطبيب أو اللابتوب؟'
+                  : 'Have a staff, doctor, or laptop invite code?'}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={onOpenScanner}
+                  className="font-semibold text-[#0B6A6C] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <QrCode className="w-3.5 h-3.5" />
+                  {t.isAr ? 'مسح رمز' : 'Scan'}
+                </button>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={onOpenEnterCode}
+                  className="font-semibold text-[#0B6A6C] hover:underline inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  {t.isAr ? 'إدخال رمز' : 'Enter code'}
+                </button>
+              </div>
             </div>
 
             {error && (
@@ -481,10 +545,17 @@ export function PatientSearchHub({
                         </div>
                         <button
                           type="button"
-                          onClick={() => setPrintingPatient({ groupName, group: pg })}
-                          className="min-h-[32px] px-2.5 rounded-lg bg-white border border-[#DDE5E5] text-[#112426] text-[11px] font-semibold hover:bg-[#F4F7F7] inline-flex items-center gap-1 cursor-pointer"
+                          disabled={loadingPrintKey === key}
+                          onClick={() =>
+                            void handlePrintPatient(key, latest.groupId, groupName, pg)
+                          }
+                          className="min-h-[32px] px-2.5 rounded-lg bg-white border border-[#DDE5E5] text-[#112426] text-[11px] font-semibold hover:bg-[#F4F7F7] disabled:opacity-60 inline-flex items-center gap-1 cursor-pointer"
                         >
-                          <Printer className="w-3 h-3" />
+                          {loadingPrintKey === key ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <Printer className="w-3 h-3" />
+                          )}
                           {t.printReport}
                         </button>
                       </div>
@@ -548,6 +619,7 @@ export function PatientSearchHub({
           patientName={printingPatient.group.patientName}
           fileNumber={printingPatient.group.fileNumber}
           visits={printingPatient.group.visits}
+          attachments={printingPatient.attachments}
           lang={lang}
           onClose={() => setPrintingPatient(null)}
         />

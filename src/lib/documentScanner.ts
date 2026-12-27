@@ -358,29 +358,49 @@ export function rotateCanvas90CW(src: HTMLCanvasElement): HTMLCanvasElement {
 
 /** Loads an image File into a bounded working canvas (<= 1600px max edge for snappy warping). */
 export async function loadFileToCanvas(file: File, maxEdge = 1600): Promise<HTMLCanvasElement> {
-  const url = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+  const loadFromSrc = (src: string) =>
+    new Promise<HTMLImageElement>((resolve, reject) => {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () => reject(new Error('Could not decode selected image.'));
-      el.src = url;
+      el.src = src;
     });
-    const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth, img.naturalHeight));
-    const w = Math.max(1, Math.round(img.naturalWidth * scale));
-    const h = Math.max(1, Math.round(img.naturalHeight * scale));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Could not initialize image canvas.');
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, w, h);
-    ctx.drawImage(img, 0, 0, w, h);
-    return canvas;
+
+  let img: HTMLImageElement;
+  const url = URL.createObjectURL(file);
+  try {
+    try {
+      img = await loadFromSrc(url);
+    } catch {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(new Error('Could not read selected image file.'));
+        reader.readAsDataURL(file);
+      });
+      img = await loadFromSrc(dataUrl);
+    }
   } finally {
     URL.revokeObjectURL(url);
   }
+
+  const nw = img.naturalWidth || img.width;
+  const nh = img.naturalHeight || img.height;
+  if (!nw || !nh) {
+    throw new Error('Selected image has invalid dimensions.');
+  }
+  const scale = Math.min(1, maxEdge / Math.max(nw, nh));
+  const w = Math.max(1, Math.round(nw * scale));
+  const h = Math.max(1, Math.round(nh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Could not initialize image canvas.');
+  ctx.fillStyle = '#FFFFFF';
+  ctx.fillRect(0, 0, w, h);
+  ctx.drawImage(img, 0, 0, w, h);
+  return canvas;
 }
 
 /**

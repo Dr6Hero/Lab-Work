@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import {
   Camera,
   ImagePlus,
@@ -102,14 +102,15 @@ export function LabResultFormModal({
   const [status, setStatus] = useState<LabResultStatus>(existing?.status || 'NORMAL');
   const [testDate, setTestDate] = useState(existing?.testDate || getTodayIsoDate());
   const [summary, setSummary] = useState(existing?.summary || '');
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const libraryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputId = useId();
+  const libraryInputId = useId();
 
   const [metrics, setMetrics] = useState<LabMetric[]>(existing?.metrics || []);
   const [pendingPapers, setPendingPapers] = useState<CompressedPhotoResult[]>([]);
   const [showScanner, setShowScanner] = useState(false);
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const [processingPhoto, setProcessingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -118,17 +119,26 @@ export function LabResultFormModal({
   const remainingPhotoSlots = Math.max(0, MAX_ATTACHMENTS - totalPhotoCount);
 
   const handlePhotoFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || remainingPhotoSlots <= 0) return;
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file || remainingPhotoSlots <= 0) {
+      inputEl.value = '';
+      return;
+    }
     setProcessingPhoto(true);
+    setPhotoError(null);
     setError(null);
     try {
       const compressed = await compressImageToJpegBase64(file);
-      setPendingPapers((prev) => [...prev, compressed].slice(0, Math.max(0, MAX_ATTACHMENTS - existingPhotoCount)));
+      setPendingPapers((prev) =>
+        [...prev, compressed].slice(0, Math.max(0, MAX_ATTACHMENTS - existingPhotoCount))
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not prepare selected photo.');
+      const msg = err instanceof Error ? err.message : 'Could not prepare selected photo.';
+      setPhotoError(msg);
+      setError(msg);
     } finally {
+      inputEl.value = '';
       setProcessingPhoto(false);
     }
   };
@@ -638,51 +648,62 @@ export function LabResultFormModal({
               </div>
             )}
 
+            {photoError && (
+              <p className="mb-2.5 text-xs text-[#B91C1C] bg-[#FDECEC] p-2.5 rounded-xl" role="alert">
+                {photoError}
+              </p>
+            )}
+
             {remainingPhotoSlots > 0 ? (
               <div className="space-y-2">
                 <input
-                  ref={cameraInputRef}
+                  id={cameraInputId}
                   type="file"
                   accept="image/*"
                   capture="environment"
+                  disabled={processingPhoto || saving}
                   onChange={(e) => void handlePhotoFile(e)}
-                  className="hidden"
+                  className="sr-only"
                 />
                 <input
-                  ref={libraryInputRef}
+                  id={libraryInputId}
                   type="file"
                   accept="image/*"
+                  disabled={processingPhoto || saving}
                   onChange={(e) => void handlePhotoFile(e)}
-                  className="hidden"
+                  className="sr-only"
                 />
                 <button
                   type="button"
                   disabled={processingPhoto || saving}
-                  onClick={() => setShowScanner(true)}
+                  onClick={() => {
+                    setPhotoError(null);
+                    setShowScanner(true);
+                  }}
                   className="w-full min-h-[46px] px-4 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <ScanText className="w-4 h-4" />
                   Scan result paper
                 </button>
                 <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    disabled={processingPhoto || saving}
-                    onClick={() => cameraInputRef.current?.click()}
-                    className="min-h-[42px] px-3 rounded-xl bg-[#E8F3F3] text-[#0B6A6C] text-xs font-semibold hover:bg-[#d7ebeb] disabled:opacity-50 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  <label
+                    htmlFor={cameraInputId}
+                    className={`min-h-[42px] px-3 rounded-xl bg-[#E8F3F3] text-[#0B6A6C] text-xs font-semibold hover:bg-[#d7ebeb] inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      processingPhoto || saving ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                    }`}
                   >
                     <Camera className="w-4 h-4" />
                     Take photo
-                  </button>
-                  <button
-                    type="button"
-                    disabled={processingPhoto || saving}
-                    onClick={() => libraryInputRef.current?.click()}
-                    className="min-h-[42px] px-3 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] disabled:opacity-50 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                  </label>
+                  <label
+                    htmlFor={libraryInputId}
+                    className={`min-h-[42px] px-3 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] inline-flex items-center justify-center gap-1.5 transition-colors ${
+                      processingPhoto || saving ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                    }`}
                   >
                     <ImagePlus className="w-4 h-4" />
                     Photo library
-                  </button>
+                  </label>
                 </div>
               </div>
             ) : (

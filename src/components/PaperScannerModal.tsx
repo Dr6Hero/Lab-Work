@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Camera,
   Check,
@@ -38,10 +39,10 @@ export function PaperScannerModal({
 }: PaperScannerModalProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const nativeCameraRef = useRef<HTMLInputElement | null>(null);
   const cropBoxRef = useRef<HTMLDivElement | null>(null);
   const draggingIdxRef = useRef<number | null>(null);
+  const libraryInputId = useId();
+  const cameraInputId = useId();
 
   const [step, setStep] = useState<ScannerStep>('camera');
   const [cameraState, setCameraState] = useState<'starting' | 'active' | 'error'>('starting');
@@ -85,9 +86,20 @@ export function PaperScannerModal({
         audio: false,
       });
       streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        await videoRef.current.play();
+      const video = videoRef.current;
+      if (video) {
+        video.srcObject = stream;
+        if (video.readyState < 1) {
+          await new Promise<void>((resolve) => {
+            const onReady = () => {
+              video.removeEventListener('loadedmetadata', onReady);
+              resolve();
+            };
+            video.addEventListener('loadedmetadata', onReady);
+            window.setTimeout(onReady, 2000);
+          });
+        }
+        await video.play();
       }
       setCameraState('active');
     } catch (err) {
@@ -124,7 +136,10 @@ export function PaperScannerModal({
 
   const handleCaptureFrame = () => {
     const video = videoRef.current;
-    if (!video || !video.videoWidth || !video.videoHeight) return;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      setErrorMsg('Camera frame is still loading. Wait a moment or tap Native / Library below.');
+      return;
+    }
     const maxEdge = 1600;
     const scale = Math.min(1, maxEdge / Math.max(video.videoWidth, video.videoHeight));
     const w = Math.max(1, Math.round(video.videoWidth * scale));
@@ -140,8 +155,8 @@ export function PaperScannerModal({
   };
 
   const handleFilePicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
     setProcessing(true);
     setErrorMsg(null);
@@ -152,6 +167,7 @@ export function PaperScannerModal({
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not open selected image.');
     } finally {
+      inputEl.value = '';
       setProcessing(false);
     }
   };
@@ -248,28 +264,29 @@ export function PaperScannerModal({
 
   const svgPoints = corners.map((p) => `${p.x * 100},${p.y * 100}`).join(' ');
 
-  return (
+  const modalEl = (
     <div
-      className="fixed inset-0 z-[80] bg-[#091517] flex flex-col pt-safe pb-safe text-white select-none"
+      onClick={(e) => e.stopPropagation()}
+      className="fixed inset-0 z-[90] bg-[#091517] flex flex-col pt-safe pb-safe text-white select-none"
       role="dialog"
       aria-modal="true"
       aria-label="Test result paper scanner"
     >
-      {/* Hidden pickers */}
+      {/* Visually hidden pickers triggered natively via <label htmlFor> */}
       <input
-        ref={fileInputRef}
+        id={libraryInputId}
         type="file"
         accept="image/*"
         onChange={(e) => void handleFilePicked(e)}
-        className="hidden"
+        className="sr-only"
       />
       <input
-        ref={nativeCameraRef}
+        id={cameraInputId}
         type="file"
         accept="image/*"
         capture="environment"
         onChange={(e) => void handleFilePicked(e)}
-        className="hidden"
+        className="sr-only"
       />
 
       {/* Top Header */}
@@ -344,14 +361,13 @@ export function PaperScannerModal({
             )}
 
             <div className="flex items-center justify-around gap-4 max-w-sm mx-auto">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
+              <label
+                htmlFor={libraryInputId}
                 className="min-h-[52px] min-w-[78px] px-3 rounded-xl bg-white/10 hover:bg-white/18 text-xs font-medium flex flex-col items-center justify-center gap-1 cursor-pointer"
               >
                 <ImagePlus className="w-5 h-5" />
                 Library
-              </button>
+              </label>
 
               {cameraState === 'active' ? (
                 <button
@@ -363,24 +379,22 @@ export function PaperScannerModal({
                   <span className="w-full h-full rounded-full bg-white" />
                 </button>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => nativeCameraRef.current?.click()}
+                <label
+                  htmlFor={cameraInputId}
                   className="min-h-[52px] px-5 rounded-xl bg-[#0B6A6C] hover:bg-[#0E7D80] text-sm font-semibold inline-flex items-center gap-2 cursor-pointer"
                 >
                   <Camera className="w-5 h-5" />
                   Use Camera
-                </button>
+                </label>
               )}
 
-              <button
-                type="button"
-                onClick={() => nativeCameraRef.current?.click()}
+              <label
+                htmlFor={cameraInputId}
                 className="min-h-[52px] min-w-[78px] px-3 rounded-xl bg-white/10 hover:bg-white/18 text-xs font-medium flex flex-col items-center justify-center gap-1 cursor-pointer"
               >
                 <Camera className="w-5 h-5" />
                 Native
-              </button>
+              </label>
             </div>
           </div>
         </>
@@ -576,4 +590,8 @@ export function PaperScannerModal({
       )}
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalEl, document.body)
+    : modalEl;
 }

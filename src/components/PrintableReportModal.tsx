@@ -1,6 +1,8 @@
+import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Printer, X } from 'lucide-react';
-import type { LabResult, PatientComment } from '../types';
-import { formatTestDate } from '../lib/utils';
+import type { LabAttachment, LabResult, PatientComment } from '../types';
+import { formatTestDate, toImageDataUrl } from '../lib/utils';
 import { getTranslations, translateStatus, type AppLang } from '../lib/i18n';
 
 interface PrintableReportModalProps {
@@ -9,6 +11,7 @@ interface PrintableReportModalProps {
   fileNumber: string;
   visits: LabResult[];
   comments?: PatientComment[];
+  attachments?: LabAttachment[];
   lang?: AppLang;
   onClose: () => void;
 }
@@ -19,46 +22,112 @@ export function PrintableReportModal({
   fileNumber,
   visits,
   comments = [],
+  attachments = [],
   lang = 'en',
   onClose,
 }: PrintableReportModalProps) {
   const t = getTranslations(lang);
+  const [includePhotos, setIncludePhotos] = useState(attachments.length > 0);
+  const [printing, setPrinting] = useState(false);
+
+  useEffect(() => {
+    setIncludePhotos(attachments.length > 0);
+  }, [attachments.length]);
+
+  useEffect(() => {
+    const cleanup = () => {
+      document.body.classList.remove('labpass-printing');
+      setPrinting(false);
+    };
+    window.addEventListener('afterprint', cleanup);
+    return () => {
+      window.removeEventListener('afterprint', cleanup);
+      cleanup();
+    };
+  }, []);
 
   const handlePrint = () => {
-    window.print();
+    const prevTitle = document.title;
+    const safeName = (patientName || fileNumber || 'report')
+      .trim()
+      .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+      .slice(0, 48);
+    const safeFile = fileNumber.trim().replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 24);
+    const pdfTitle = ['LabPass', safeName, safeFile].filter(Boolean).join('-');
+
+    setPrinting(true);
+    document.body.classList.add('labpass-printing');
+    document.title = pdfTitle;
+
+    // Allow browser to paint the print class before invoking the print dialog
+    window.setTimeout(() => {
+      try {
+        window.print();
+      } finally {
+        window.setTimeout(() => {
+          document.title = prevTitle;
+          document.body.classList.remove('labpass-printing');
+          setPrinting(false);
+        }, 400);
+      }
+    }, 80);
   };
 
-  return (
+  const modalContent = (
     <div
       dir={t.isAr ? 'rtl' : 'ltr'}
       lang={lang}
-      className="fixed inset-0 z-[80] bg-[#112426]/65 backdrop-blur-sm flex items-start justify-center overflow-y-auto p-0 sm:p-6 print:static print:bg-white print:p-0"
+      className="labpass-print-root fixed inset-0 z-[95] bg-[#112426]/65 backdrop-blur-sm flex items-start justify-center overflow-y-auto p-0 sm:p-6"
       onClick={onClose}
     >
       <div
-        className="w-full sm:max-w-3xl bg-white sm:rounded-2xl shadow-2xl overflow-hidden my-0 sm:my-4 print:shadow-none print:rounded-none print:max-w-none print:my-0"
+        className="labpass-print-sheet w-full sm:max-w-3xl bg-white sm:rounded-2xl shadow-2xl overflow-hidden my-0 sm:my-4"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Non-print toolbar */}
-        <div className="px-5 py-3.5 border-b border-[#E9EFEF] flex items-center justify-between gap-3 bg-[#F8FAFA] print:hidden">
-          <h2 className="text-sm font-bold text-[#112426]">{t.printReport}</h2>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="min-h-[40px] px-4 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Printer className="w-4 h-4" />
-              {t.isAr ? 'طباعة أو حفظ PDF' : 'Print / Save PDF'}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t.close}
-              className="min-h-[40px] min-w-[40px] rounded-xl text-[#526669] hover:bg-[#E7EDED] flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+        <div className="px-5 py-3.5 border-b border-[#E9EFEF] bg-[#F8FAFA] print:hidden space-y-2">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <h2 className="text-sm font-bold text-[#112426]">{t.printReport}</h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={printing}
+                onClick={handlePrint}
+                className="min-h-[40px] px-4 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] disabled:opacity-60 inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Printer className="w-4 h-4" />
+                {t.isAr ? 'طباعة أو حفظ PDF' : 'Print / Save PDF'}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label={t.close}
+                className="min-h-[40px] min-w-[40px] rounded-xl text-[#526669] hover:bg-[#E7EDED] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 flex-wrap text-[11px] text-[#526669]">
+            <span>
+              {t.isAr
+                ? 'من نافذة الطباعة اختار حفظ كملف PDF لتنزيله على جهازك.'
+                : 'In the print dialog, choose "Save as PDF" to download.'}
+            </span>
+            {attachments.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 font-medium text-[#112426] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={includePhotos}
+                  onChange={(e) => setIncludePhotos(e.target.checked)}
+                  className="accent-[#0B6A6C] w-3.5 h-3.5"
+                />
+                {t.isAr
+                  ? `تضمين الصور المرفقة (${attachments.length})`
+                  : `Include attached photos (${attachments.length})`}
+              </label>
+            )}
           </div>
         </div>
 
@@ -82,7 +151,7 @@ export function PrintableReportModal({
             </div>
           </header>
 
-          <section className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F8FAFA] border border-[#E4EBEB] rounded-xl p-4 text-sm">
+          <section className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#F8FAFA] border border-[#E4EBEB] rounded-xl p-4 text-sm print-break-inside-avoid">
             <div>
               <p className="text-[11px] font-medium text-[#6E8285]">
                 {t.isAr ? 'اسم المريض' : 'Patient Name'}
@@ -106,7 +175,10 @@ export function PrintableReportModal({
 
           <div className="space-y-6">
             {visits.map((v) => (
-              <section key={v.id} className="border border-[#DDE5E5] rounded-xl overflow-hidden break-inside-avoid">
+              <section
+                key={v.id}
+                className="border border-[#DDE5E5] rounded-xl overflow-hidden print-break-inside-avoid"
+              >
                 <div className="px-4 py-3 bg-[#F8FAFA] border-b border-[#E4EBEB] flex items-center justify-between gap-3 flex-wrap">
                   <div>
                     <h3 className="text-sm font-bold text-[#112426]">{v.testName}</h3>
@@ -156,7 +228,7 @@ export function PrintableReportModal({
           </div>
 
           {comments.length > 0 && (
-            <section className="space-y-2.5 break-inside-avoid">
+            <section className="space-y-2.5 print-break-inside-avoid">
               <h3 className="text-xs font-bold text-[#0B6A6C] uppercase tracking-wide">
                 {t.doctorReportHeading}
               </h3>
@@ -176,6 +248,32 @@ export function PrintableReportModal({
             </section>
           )}
 
+          {includePhotos && attachments.length > 0 && (
+            <section className="space-y-3">
+              <h3 className="text-xs font-bold text-[#0B6A6C] uppercase tracking-wide">
+                {t.isAr ? 'صور التحليل المرفقة' : 'Attached Result Papers'}
+              </h3>
+              <div className="space-y-4">
+                {attachments.map((att) => {
+                  const src = toImageDataUrl(att.base64Data, att.mimeType);
+                  if (!src) return null;
+                  return (
+                    <figure
+                      key={att.id}
+                      className="border border-[#DDE5E5] rounded-xl p-2 bg-white print-break-inside-avoid"
+                    >
+                      <img
+                        src={src}
+                        alt={att.fileName}
+                        className="w-full max-h-[680px] object-contain mx-auto rounded-lg"
+                      />
+                    </figure>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           <footer className="pt-4 border-t border-[#E4EBEB] flex items-center justify-between text-[11px] text-[#6E8285]">
             <span>{t.copyright}</span>
             <span dir="ltr">{new Date().toLocaleDateString()}</span>
@@ -184,4 +282,8 @@ export function PrintableReportModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(modalContent, document.body)
+    : modalContent;
 }

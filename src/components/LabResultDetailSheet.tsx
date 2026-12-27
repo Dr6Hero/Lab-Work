@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Camera,
@@ -102,8 +102,8 @@ export function LabResultDetailSheet({
   const canAccessDoctorFeatures = isDoctor || isExclusiveOwner;
   const effectiveLang: AppLang = isAdmin || isDoctor || isExclusiveOwner ? 'en' : lang;
   const t = getTranslations(effectiveLang);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const libraryInputRef = useRef<HTMLInputElement | null>(null);
+  const cameraInputId = useId();
+  const libraryInputId = useId();
 
   const [attachments, setAttachments] = useState<LabAttachment[]>([]);
   const [loadingPhotos, setLoadingPhotos] = useState(true);
@@ -295,11 +295,12 @@ export function LabResultDetailSheet({
   }, [groupId, result.id, retryToken]);
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
 
     if (attachments.length >= MAX_ATTACHMENTS) {
+      inputEl.value = '';
       setError(`Maximum of ${MAX_ATTACHMENTS} photos per lab result.`);
       return;
     }
@@ -323,6 +324,7 @@ export function LabResultDetailSheet({
       setPhotoNote(null);
       setError(extractFriendlyErrorMessage(err, 'Failed to attach photo.'));
     } finally {
+      inputEl.value = '';
       setUploading(false);
     }
   };
@@ -608,51 +610,62 @@ export function LabResultDetailSheet({
                 </p>
               )}
 
+              {error && isAdmin && (
+                <p className="mt-3 text-xs text-[#B91C1C] bg-[#FDECEC] p-3 rounded-xl" role="alert">
+                  {error}
+                </p>
+              )}
+
               {canAddMore && (
                 <div className="mt-3 space-y-2.5">
                   <input
-                    ref={cameraInputRef}
+                    id={cameraInputId}
                     type="file"
                     accept="image/*"
                     capture="environment"
+                    disabled={uploading}
                     onChange={(e) => void handleFileSelected(e)}
-                    className="hidden"
+                    className="sr-only"
                   />
                   <input
-                    ref={libraryInputRef}
+                    id={libraryInputId}
                     type="file"
                     accept="image/*"
+                    disabled={uploading}
                     onChange={(e) => void handleFileSelected(e)}
-                    className="hidden"
+                    className="sr-only"
                   />
                   <button
                     type="button"
                     disabled={uploading}
-                    onClick={() => setShowPaperScanner(true)}
+                    onClick={() => {
+                      setError(null);
+                      setShowPaperScanner(true);
+                    }}
                     className="w-full min-h-[46px] px-4 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <ScanText className="w-4 h-4" />
                     Scan result paper
                   </button>
                   <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => cameraInputRef.current?.click()}
-                      className="min-h-[44px] px-3 rounded-xl bg-[#E8F3F3] text-[#0B6A6C] text-xs font-semibold hover:bg-[#d7ebeb] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    <label
+                      htmlFor={cameraInputId}
+                      className={`min-h-[44px] px-3 rounded-xl bg-[#E8F3F3] text-[#0B6A6C] text-xs font-semibold hover:bg-[#d7ebeb] inline-flex items-center justify-center gap-2 transition-colors ${
+                        uploading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                      }`}
                     >
                       <Camera className="w-4 h-4" />
                       Take photo
-                    </button>
-                    <button
-                      type="button"
-                      disabled={uploading}
-                      onClick={() => libraryInputRef.current?.click()}
-                      className="min-h-[44px] px-3 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                    </label>
+                    <label
+                      htmlFor={libraryInputId}
+                      className={`min-h-[44px] px-3 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] inline-flex items-center justify-center gap-2 transition-colors ${
+                        uploading ? 'opacity-50 pointer-events-none' : 'cursor-pointer'
+                      }`}
                     >
                       <ImagePlus className="w-4 h-4" />
                       Photo library
-                    </button>
+                    </label>
                   </div>
                 </div>
               )}
@@ -1010,6 +1023,7 @@ export function LabResultDetailSheet({
           fileNumber={result.fileNumber}
           visits={visitsHistory}
           comments={patientComments}
+          attachments={attachments}
           lang={effectiveLang}
           onClose={() => setShowPrintModal(false)}
         />

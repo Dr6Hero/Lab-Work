@@ -241,11 +241,20 @@ export function SearchResultsTab({
                   >
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 text-xs text-[#6E8285] flex-wrap">
-                        <span dir="ltr" className="font-mono font-semibold text-[#112426] tabular-nums">
-                          {pg.fileNumber}
-                        </span>
-                        <span aria-hidden="true">·</span>
+                        {pg.fileNumber && (
+                          <>
+                            <span dir="ltr" className="font-mono font-semibold text-[#112426] tabular-nums">
+                              {pg.fileNumber}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                          </>
+                        )}
                         <span dir="ltr">{formatTestDate(latest.testDate)}</span>
+                        {latest.patientType === 'OUTPATIENT' && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#FEF5E7] text-[#B45309] text-[10px] font-bold">
+                            O.P
+                          </span>
+                        )}
                         {hasMultiple && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -265,7 +274,7 @@ export function SearchResultsTab({
                         )}
                       </div>
                       <p className="mt-1 text-[15px] font-semibold text-[#112426] truncate">
-                        {pg.patientName}
+                        {pg.patientName || pg.fileNumber || '—'}
                       </p>
                       <div className="mt-0.5 flex items-center gap-2 flex-wrap">
                         <span className="text-xs text-[#526669] truncate">{latest.testName}</span>

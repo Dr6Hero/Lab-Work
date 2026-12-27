@@ -23,6 +23,7 @@ export const ANNOUNCEMENT_BODY_MAX = 1000;
 
 export type MemberRole = 'admin' | 'visitor' | 'doctor';
 export type LabResultStatus = 'NORMAL' | 'ATTENTION' | 'CRITICAL' | 'PENDING';
+export type PatientType = 'OUTPATIENT' | 'REGULAR';
 export type MetricFlag = '' | 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
 export type AnnouncementPriority = 'NORMAL' | 'IMPORTANT' | 'URGENT';
 export type AnnouncementAudience = 'ALL' | 'PATIENTS' | 'ADMINS' | 'DOCTORS';
@@ -141,6 +142,7 @@ export interface LabResult {
   metrics: LabMetric[];
   testDate: string;
   attachmentCount: number;
+  patientType?: PatientType;
   uploadedBy: string;
   uploadedByName: string;
   createdAt: FirestoreTimestamp;
@@ -176,6 +178,7 @@ export interface LabResultInput {
   summary: string;
   metrics: LabMetric[];
   testDate: string;
+  patientType?: PatientType;
 }
 
 export interface ParsedScanPayload {

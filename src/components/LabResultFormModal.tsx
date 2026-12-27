@@ -17,6 +17,7 @@ import {
   type LabResult,
   type LabResultInput,
   type LabResultStatus,
+  type PatientType,
 } from '../types';
 import {
   compressImageToJpegBase64,
@@ -27,12 +28,20 @@ import {
 import { PaperScannerModal } from './PaperScannerModal';
 import { PhotoViewerModal } from './PhotoViewerModal';
 
+export interface SaveLabResultOptions {
+  convertPreviousToRegular?: boolean;
+}
+
 interface LabResultFormModalProps {
   existing?: LabResult | null;
   existingResults?: LabResult[];
   prefillPatient?: { fileNumber: string; patientName: string } | null;
   onClose: () => void;
-  onSave: (input: LabResultInput, newPapers: CompressedPhotoResult[]) => Promise<void>;
+  onSave: (
+    input: LabResultInput,
+    newPapers: CompressedPhotoResult[],
+    options?: SaveLabResultOptions
+  ) => Promise<void>;
 }
 
 const CATEGORIES = [
@@ -69,6 +78,25 @@ export function LabResultFormModal({
   const [patientName, setPatientName] = useState(
     existing?.patientName || prefillPatient?.patientName || ''
   );
+  const prefillMatch =
+    isNewVisit && prefillPatient
+      ? existingResults.find(
+          (r) =>
+            (prefillPatient.fileNumber &&
+              (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) ===
+                prefillPatient.fileNumber.trim().toLowerCase()) ||
+            (prefillPatient.patientName &&
+              (r.patientNameLower || r.patientName.trim().toLowerCase()) ===
+                prefillPatient.patientName.trim().toLowerCase())
+        )
+      : undefined;
+  const [patientType, setPatientType] = useState<PatientType>(
+    existing?.patientType || prefillMatch?.patientType || 'REGULAR'
+  );
+  const [returnPrompt, setReturnPrompt] = useState<{
+    match: LabResult;
+    wasOutpatient: boolean;
+  } | null>(null);
   const [testName, setTestName] = useState(existing?.testName || '');
   const [category, setCategory] = useState(existing?.category || 'Hematology');
   const [status, setStatus] = useState<LabResultStatus>(existing?.status || 'NORMAL');
@@ -128,64 +156,124 @@ export function LabResultFormModal({
     setMetrics((prev) => prev.filter((_, i) => i !== idx));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanFile = fileNumber.trim();
-    const cleanName = patientName.trim();
-    const cleanTest = testName.trim();
-    if (!cleanFile || !cleanName || !cleanTest) {
-      setError('File number, patient name, and test name are required.');
-      return;
-    }
+  const trimmedFileLower = fileNumber.trim().toLowerCase();
+  const trimmedNameLower = patientName.trim().toLowerCase();
+  const otherResults = existingResults.filter((r) => r.id !== existing?.id);
+  const existingByFile =
+    !isNewVisit && trimmedFileLower && !trimmedNameLower
+      ? otherResults.find(
+          (r) =>
+            (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) === trimmedFileLower &&
+            Boolean(r.patientName.trim())
+        )
+      : undefined;
+  const existingByName =
+    !isNewVisit && trimmedNameLower && !trimmedFileLower
+      ? otherResults.find(
+          (r) =>
+            (r.patientNameLower || r.patientName.trim().toLowerCase()) === trimmedNameLower &&
+            Boolean(r.fileNumber.trim())
+        )
+      : undefined;
 
-    // Prevent mismatched duplicate file numbers or patient names within the group
-    const fileLower = cleanFile.toLowerCase();
-    const nameLower = cleanName.toLowerCase();
-    const others = existingResults.filter((r) => r.id !== existing?.id);
-    const sameFileConflict = others.find(
-      (r) =>
-        (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) === fileLower &&
-        (r.patientNameLower || r.patientName.trim().toLowerCase()) !== nameLower
-    );
-    if (sameFileConflict) {
-      setError(
-        `File number "${cleanFile}" already belongs to "${sameFileConflict.patientName}". Open that patient and click "Add New Visit" to keep records linked without duplicates.`
-      );
-      return;
-    }
-    const sameNameConflict = others.find(
-      (r) =>
-        (r.patientNameLower || r.patientName.trim().toLowerCase()) === nameLower &&
-        (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) !== fileLower
-    );
-    if (sameNameConflict) {
-      setError(
-        `Patient "${cleanName}" is already registered under file number "${sameNameConflict.fileNumber}". Use that same file number or click "Add New Visit" on their existing record.`
-      );
-      return;
-    }
-
+  const executeSave = async (
+    overrideFile: string,
+    overrideName: string,
+    overrideType: PatientType,
+    convertPreviousToRegular = false
+  ) => {
     setSaving(true);
     setError(null);
     try {
       await onSave(
         {
-          fileNumber: cleanFile,
-          patientName: cleanName,
-          testName: cleanTest,
+          fileNumber: overrideFile,
+          patientName: overrideName,
+          testName: testName.trim(),
           category,
           status,
           summary,
           metrics,
           testDate,
+          patientType: overrideType,
         },
-        pendingPapers
+        pendingPapers,
+        convertPreviousToRegular ? { convertPreviousToRegular: true } : undefined
       );
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not save lab result.');
       setSaving(false);
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanFile = fileNumber.trim();
+    const cleanName = patientName.trim();
+    const cleanTest = testName.trim();
+    if ((!cleanFile && !cleanName) || !cleanTest) {
+      setError('Enter at least a patient name or file number, plus the test name.');
+      return;
+    }
+
+    const fileLower = cleanFile.toLowerCase();
+    const nameLower = cleanName.toLowerCase();
+
+    // Prevent mismatched duplicate file numbers or patient names when BOTH are entered
+    if (cleanFile && cleanName) {
+      const sameFileConflict = otherResults.find((r) => {
+        const rf = (r.fileNumberLower || r.fileNumber.trim().toLowerCase()).trim();
+        const rn = (r.patientNameLower || r.patientName.trim().toLowerCase()).trim();
+        return Boolean(rf) && Boolean(rn) && rf === fileLower && rn !== nameLower;
+      });
+      if (sameFileConflict) {
+        setError(
+          `File number "${cleanFile}" already belongs to "${sameFileConflict.patientName}". Open that patient and click "Add New Visit" to keep records linked without duplicates.`
+        );
+        return;
+      }
+      const sameNameConflict = otherResults.find((r) => {
+        const rf = (r.fileNumberLower || r.fileNumber.trim().toLowerCase()).trim();
+        const rn = (r.patientNameLower || r.patientName.trim().toLowerCase()).trim();
+        return Boolean(rf) && Boolean(rn) && rn === nameLower && rf !== fileLower;
+      });
+      if (sameNameConflict) {
+        setError(
+          `Patient "${cleanName}" is already registered under file number "${sameNameConflict.fileNumber}". Use that same file number or click "Add New Visit" on their existing record.`
+        );
+        return;
+      }
+    }
+
+    // Returning patient check: strictly prevent silent duplicates & prompt on O.P returns
+    if (!existing && !isNewVisit) {
+      const exactMatch = otherResults.find((r) => {
+        const rf = (r.fileNumberLower || r.fileNumber.trim().toLowerCase()).trim();
+        const rn = (r.patientNameLower || r.patientName.trim().toLowerCase()).trim();
+        return (fileLower && rf && rf === fileLower) || (nameLower && rn && rn === nameLower);
+      });
+      if (exactMatch) {
+        setReturnPrompt({
+          match: exactMatch,
+          wasOutpatient: exactMatch.patientType === 'OUTPATIENT',
+        });
+        setError(null);
+        return;
+      }
+    }
+
+    // When adding a follow-up visit to an O.P patient via "Add New Visit", still prompt if type is O.P
+    if (isNewVisit && prefillMatch?.patientType === 'OUTPATIENT' && !returnPrompt) {
+      setReturnPrompt({
+        match: prefillMatch,
+        wasOutpatient: true,
+      });
+      setError(null);
+      return;
+    }
+
+    await executeSave(cleanFile, cleanName, patientType, false);
   };
 
   return (
@@ -199,84 +287,235 @@ export function LabResultFormModal({
       >
         {/* Header */}
         <div className="px-5 py-4 border-b border-[#E9EFEF] flex items-center justify-between gap-3 shrink-0">
-          <div>
-            <h2 className="text-lg font-semibold text-[#112426]">
-              {existing ? 'Edit lab result' : isNewVisit ? 'Add new visit' : 'Add lab result'}
-            </h2>
-            <p className="text-xs text-[#526669]">
-              {isNewVisit
-                ? `Adding a follow-up visit to ${prefillPatient?.patientName} (${prefillPatient?.fileNumber}).`
-                : 'Unique file numbers and names prevent duplicate patient files.'}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => !saving && onClose()}
-            aria-label="Close"
-            className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#526669] hover:bg-[#F4F7F7] cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* Scrollable body */}
-        <form
-          id="lab-result-form"
-          onSubmit={(e) => void handleSubmit(e)}
-          className="flex-1 overflow-y-auto px-5 py-5 space-y-4"
-        >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label htmlFor="res-file" className="block text-xs font-semibold text-[#112426] mb-1.5">
-                File number *
+              <h2 className="text-lg font-semibold text-[#112426]">
+                {existing ? 'Edit lab result' : isNewVisit ? 'Add new visit' : 'Add lab result'}
+              </h2>
+              <p className="text-xs text-[#526669]">
+                {isNewVisit
+                  ? `Adding a follow-up visit to ${prefillPatient?.patientName || prefillPatient?.fileNumber}.`
+                  : 'Enter the patient name, the file number, or both.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => !saving && onClose()}
+              aria-label="Close"
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#526669] hover:bg-[#F4F7F7] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Scrollable body */}
+          <form
+            id="lab-result-form"
+            onSubmit={(e) => void handleSubmit(e)}
+            className="flex-1 overflow-y-auto px-5 py-5 space-y-4"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="res-file" className="block text-xs font-semibold text-[#112426] mb-1.5">
+                  File number <span className="font-normal text-[#6E8285]">(optional if name entered)</span>
+                </label>
+                <input
+                  id="res-file"
+                  type="text"
+                  readOnly={isNewVisit}
+                  maxLength={64}
+                  value={fileNumber}
+                  onChange={(e) => setFileNumber(e.target.value)}
+                  placeholder="e.g., LP-40291"
+                  className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] font-mono text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
+                    isNewVisit ? 'bg-[#F4F7F7] text-[#526669]' : ''
+                  }`}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="res-date" className="block text-xs font-semibold text-[#112426] mb-1.5">
+                  Test date
+                </label>
+                <input
+                  id="res-date"
+                  type="date"
+                  value={testDate}
+                  onChange={(e) => setTestDate(e.target.value)}
+                  className="w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="res-patient" className="block text-xs font-semibold text-[#112426] mb-1.5">
+                Patient name <span className="font-normal text-[#6E8285]">(optional if file # entered)</span>
               </label>
               <input
-                id="res-file"
+                id="res-patient"
                 type="text"
-                required
                 readOnly={isNewVisit}
-                maxLength={64}
-                value={fileNumber}
-                onChange={(e) => setFileNumber(e.target.value)}
-                placeholder="e.g., LP-40291"
-                className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] font-mono text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
+                maxLength={120}
+                value={patientName}
+                onChange={(e) => setPatientName(e.target.value)}
+                placeholder="e.g., Nadia Haddad"
+                className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
                   isNewVisit ? 'bg-[#F4F7F7] text-[#526669]' : ''
                 }`}
               />
             </div>
 
+            {/* Patient type toggle: Regular vs Outpatient (O.P) */}
             <div>
-              <label htmlFor="res-date" className="block text-xs font-semibold text-[#112426] mb-1.5">
-                Test date
-              </label>
-              <input
-                id="res-date"
-                type="date"
-                value={testDate}
-                onChange={(e) => setTestDate(e.target.value)}
-                className="w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C]"
-              />
+              <p className="block text-xs font-semibold text-[#112426] mb-1.5">
+                Patient type
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPatientType('REGULAR')}
+                  className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    patientType === 'REGULAR'
+                      ? 'bg-[#0B6A6C] text-white border-[#0B6A6C]'
+                      : 'bg-white text-[#526669] border-[#DDE5E5] hover:bg-[#F4F7F7]'
+                  }`}
+                >
+                  Regular Patient
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPatientType('OUTPATIENT')}
+                  className={`min-h-[42px] px-3 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                    patientType === 'OUTPATIENT'
+                      ? 'bg-[#B45309] text-white border-[#B45309]'
+                      : 'bg-white text-[#526669] border-[#DDE5E5] hover:bg-[#FEF5E7]'
+                  }`}
+                >
+                  Outpatient (O.P)
+                </button>
+              </div>
+              <p className="mt-1 text-[11px] text-[#6E8285]">
+                Mark walk-in / external patients as <strong>O.P</strong>. If they return later, the system asks whether to keep them O.P or convert them to Regular.
+              </p>
             </div>
-          </div>
 
-          <div>
-            <label htmlFor="res-patient" className="block text-xs font-semibold text-[#112426] mb-1.5">
-              Patient name *
-            </label>
-            <input
-              id="res-patient"
-              type="text"
-              required
-              readOnly={isNewVisit}
-              maxLength={120}
-              value={patientName}
-              onChange={(e) => setPatientName(e.target.value)}
-              placeholder="e.g., Nadia Haddad"
-              className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
-                isNewVisit ? 'bg-[#F4F7F7] text-[#526669]' : ''
-              }`}
-            />
-          </div>
+            {returnPrompt && (
+              <div className="p-4 rounded-2xl bg-[#FEF5E7] border border-[#B45309]/40 space-y-3">
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-[#92400E]">
+                    {returnPrompt.wasOutpatient
+                      ? 'Returning Outpatient (O.P) Detected'
+                      : 'Existing Patient Found — Prevent Duplicate'}
+                  </p>
+                  <p className="text-xs text-[#112426] leading-relaxed">
+                    <strong>{returnPrompt.match.patientName || fileNumber.trim()}</strong>
+                    {(returnPrompt.match.fileNumber || fileNumber.trim()) && (
+                      <>
+                        {' '}
+                        <span className="font-mono text-[#0B6A6C]">
+                          ({returnPrompt.match.fileNumber || fileNumber.trim()})
+                        </span>
+                      </>
+                    )}{' '}
+                    {returnPrompt.wasOutpatient
+                      ? 'was previously registered as OUTPATIENT (O.P). Are they still an outpatient or now a permanent Regular patient?'
+                      : 'already exists in this group. Confirm to link this result as a new follow-up visit so records do not duplicate or mix.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {returnPrompt.wasOutpatient ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          const linkedFile = returnPrompt.match.fileNumber || fileNumber.trim();
+                          const linkedName = returnPrompt.match.patientName || patientName.trim();
+                          setFileNumber(linkedFile);
+                          setPatientName(linkedName);
+                          setPatientType('OUTPATIENT');
+                          setReturnPrompt(null);
+                          void executeSave(linkedFile, linkedName, 'OUTPATIENT', false);
+                        }}
+                        className="flex-1 min-w-[140px] min-h-[40px] px-3 rounded-xl bg-white border border-[#B45309]/50 text-[#92400E] text-xs font-semibold hover:bg-[#FEF0D7] cursor-pointer"
+                      >
+                        Still Outpatient (O.P)
+                      </button>
+                      <button
+                        type="button"
+                        disabled={saving}
+                        onClick={() => {
+                          const linkedFile = returnPrompt.match.fileNumber || fileNumber.trim();
+                          const linkedName = returnPrompt.match.patientName || patientName.trim();
+                          setFileNumber(linkedFile);
+                          setPatientName(linkedName);
+                          setPatientType('REGULAR');
+                          setReturnPrompt(null);
+                          void executeSave(linkedFile, linkedName, 'REGULAR', true);
+                        }}
+                        className="flex-1 min-w-[160px] min-h-[40px] px-3 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] cursor-pointer"
+                      >
+                        Convert to Regular Patient
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={() => {
+                        const linkedFile = returnPrompt.match.fileNumber || fileNumber.trim();
+                        const linkedName = returnPrompt.match.patientName || patientName.trim();
+                        setFileNumber(linkedFile);
+                        setPatientName(linkedName);
+                        setPatientType('REGULAR');
+                        setReturnPrompt(null);
+                        void executeSave(linkedFile, linkedName, 'REGULAR', false);
+                      }}
+                      className="min-h-[40px] px-4 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] cursor-pointer"
+                    >
+                      Link &amp; Add Follow-Up Visit
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={() => setReturnPrompt(null)}
+                    className="min-h-[40px] px-3 rounded-xl text-[#526669] text-xs font-semibold hover:bg-white/70 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {(existingByFile || existingByName) && !returnPrompt && (
+              <div className="p-3 rounded-xl bg-[#E8F3F3] border border-[#0B6A6C]/25 flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs text-[#112426]">
+                  Existing record found:{' '}
+                  <strong>{existingByFile?.patientName || existingByName?.patientName}</strong>{' '}
+                  <span className="font-mono text-[#0B6A6C]">
+                    ({existingByFile?.fileNumber || existingByName?.fileNumber})
+                  </span>
+                  {(existingByFile || existingByName)?.patientType === 'OUTPATIENT' && (
+                    <span className="ml-1.5 px-1.5 py-0.5 rounded bg-[#FEF5E7] text-[#B45309] text-[10px] font-bold">
+                      O.P
+                    </span>
+                  )}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const match = existingByFile || existingByName;
+                    if (!match) return;
+                    if (match.fileNumber) setFileNumber(match.fileNumber);
+                    if (match.patientName) setPatientName(match.patientName);
+                    if (match.patientType) setPatientType(match.patientType);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] cursor-pointer"
+                >
+                  Link patient
+                </button>
+              </div>
+            )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>

@@ -46,6 +46,7 @@ import type { Announcement, MemberRole, Membership, PublicProfile } from './type
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
 import { GroupsHub } from './components/GroupsHub';
+import { PatientSearchHub } from './components/PatientSearchHub';
 import { GroupWorkspace } from './components/GroupWorkspace';
 import { ScannerModal } from './components/ScannerModal';
 import { EnterCodeModal } from './components/EnterCodeModal';
@@ -82,7 +83,10 @@ function isProfileComplete(
   role: 'owner' | 'admin' | 'doctor'
 ): boolean {
   if (!profile) return false;
-  if (!profile.username || !profile.jobTitle) return false;
+  if (!profile.displayName || !profile.username || !profile.jobTitle) return false;
+  if (role === 'admin' && profile.displayName.trim().split(/\s+/).filter(Boolean).length < 3) {
+    return false;
+  }
   if (role === 'doctor') {
     return Boolean(profile.specialty && profile.graduationYear && profile.university);
   }
@@ -114,6 +118,7 @@ function LabPassApp() {
 
   const [activeGroup, setActiveGroup] = useState<ActiveGroupSelection | null>(null);
   const [activeGroupRole, setActiveGroupRole] = useState<MemberRole>('visitor');
+  const [showGroupsForVisitor, setShowGroupsForVisitor] = useState(false);
   const [visitorLang, setVisitorLang] = useState<AppLang>(() => getInitialVisitorLanguage());
 
   const handleToggleVisitorLanguage = () => {
@@ -415,6 +420,7 @@ function LabPassApp() {
       await signOut(auth);
       setActiveGroup(null);
       setCurrentProfile(null);
+      setShowGroupsForVisitor(false);
     } catch (err) {
       showToast(extractFriendlyErrorMessage(err, 'Could not sign out.'));
     }
@@ -539,6 +545,22 @@ function LabPassApp() {
           }
           onGroupDeleted={(name) => showToast(`Permanently deleted ${name}`)}
         />
+      ) : !isOwner && !hasAdminMembership && !hasDoctorMembership && !showGroupsForVisitor ? (
+        <PatientSearchHub
+          user={user}
+          memberships={memberships}
+          loadingMemberships={loadingMemberships}
+          unreadAnnouncements={unreadAnnouncements}
+          lang={hubLang}
+          onToggleLanguage={handleToggleVisitorLanguage}
+          onOpenAnnouncements={() => handleOpenAnnouncements(null)}
+          onOpenGroupsList={() => setShowGroupsForVisitor(true)}
+          onOpenScanner={() => setShowScanner(true)}
+          onOpenEnterCode={() =>
+            setManualModal({ open: true, code: '', mode: 'visitor' })
+          }
+          onSignOut={() => void handleSignOut()}
+        />
       ) : (
         <GroupsHub
           user={user}
@@ -554,6 +576,9 @@ function LabPassApp() {
           onOpenAnnouncements={() => handleOpenAnnouncements(null)}
           onOpenAuditLog={() => setAuditLogModal({ open: true })}
           onOpenChangeRequests={() => setChangeRequestsModal({ open: true })}
+          onBackToSearch={
+            canToggleLangOnHub ? () => setShowGroupsForVisitor(false) : undefined
+          }
           onOpenProfile={
             isOwner
               ? () => setProfileModal({ open: true, role: 'owner', required: false })

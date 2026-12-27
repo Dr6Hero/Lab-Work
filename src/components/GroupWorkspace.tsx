@@ -42,6 +42,7 @@ import {
   syncOwnMembershipSummary,
   toggleGroupLock,
   updateLabResult,
+  updatePatientTypeForMatches,
 } from '../services/labpassService';
 import { logAuditEvent } from '../services/collabService';
 import { extractFriendlyErrorMessage, isPermissionDeniedError } from '../lib/firebase';
@@ -56,7 +57,7 @@ import { StatusInline } from './StatusIndicator';
 import { SearchResultsTab } from './SearchResultsTab';
 import { BarcodePassTab } from './BarcodePassTab';
 import { TeamTab } from './TeamTab';
-import { LabResultFormModal } from './LabResultFormModal';
+import { LabResultFormModal, type SaveLabResultOptions } from './LabResultFormModal';
 import { LabResultDetailSheet } from './LabResultDetailSheet';
 import { PrintableReportModal } from './PrintableReportModal';
 import { NotificationBellButton } from './NotificationBellButton';
@@ -335,20 +336,38 @@ export function GroupWorkspace({
 
   const selectedPatientHistory = useMemo(() => {
     if (!selectedResult || results.length === 0) return undefined;
-    const key = (selectedResult.fileNumberLower || selectedResult.fileNumber.trim().toLowerCase());
-    const matches = results.filter(
-      (r) => (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) === key
-    );
+    const fileKey = (selectedResult.fileNumberLower || selectedResult.fileNumber.trim().toLowerCase()).trim();
+    const nameKey = (selectedResult.patientNameLower || selectedResult.patientName.trim().toLowerCase()).trim();
+    const matches = results.filter((r) => {
+      const rf = (r.fileNumberLower || r.fileNumber.trim().toLowerCase()).trim();
+      const rn = (r.patientNameLower || r.patientName.trim().toLowerCase()).trim();
+      if (fileKey && rf) return rf === fileKey;
+      if (!fileKey && nameKey) return rn === nameKey;
+      return r.id === selectedResult.id;
+    });
     return matches.length > 0 ? sortResultsNewestFirst(matches) : undefined;
   }, [selectedResult, results]);
 
   const handleSaveResult = async (
     input: LabResultInput,
-    newPapers: CompressedPhotoResult[]
+    newPapers: CompressedPhotoResult[],
+    options?: SaveLabResultOptions
   ) => {
     let targetResultId: string;
     let currentAttachmentCount = 0;
     const groupDisplayName = group?.name || initialGroupName;
+    const patientLabel = [input.patientName.trim(), input.fileNumber.trim() ? `(${input.fileNumber.trim()})` : '']
+      .filter(Boolean)
+      .join(' ');
+
+    if (options?.convertPreviousToRegular) {
+      await updatePatientTypeForMatches(
+        groupId,
+        input.fileNumber,
+        input.patientName,
+        'REGULAR'
+      );
+    }
 
     if (editingResult) {
       await updateLabResult(groupId, editingResult.id, input);
@@ -360,18 +379,25 @@ export function GroupWorkspace({
         groupDisplayName,
         isExclusiveOwner ? 'owner' : 'admin',
         'RESULT_UPDATED',
-        `Updated result for ${input.patientName} (${input.fileNumber}) — ${input.testName}.`,
+        `Updated result for ${patientLabel || 'patient'} — ${input.testName}.`,
         targetResultId
       );
     } else {
-      targetResultId = await createLabResult(user, groupId, input);
+      targetResultId = await createLabResult(
+        user,
+        groupId,
+        input,
+        currentProfile?.displayName
+      );
       void logAuditEvent(
         user,
         groupId,
         groupDisplayName,
         isExclusiveOwner ? 'owner' : 'admin',
         'RESULT_CREATED',
-        `Added result for ${input.patientName} (${input.fileNumber}) — ${input.testName}.`,
+        options?.convertPreviousToRegular
+          ? `Converted O.P to Regular & added visit for ${patientLabel || 'patient'} — ${input.testName}.`
+          : `Added result for ${patientLabel || 'patient'} — ${input.testName}.`,
         targetResultId
       );
     }
@@ -804,13 +830,22 @@ export function GroupWorkspace({
                       >
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 text-xs text-[#6E8285] flex-wrap">
-                            <span className="font-mono font-semibold text-[#112426] tabular-nums">
-                              {r.fileNumber}
-                            </span>
-                            <span aria-hidden="true">·</span>
+                            {r.fileNumber && (
+                              <>
+                                <span className="font-mono font-semibold text-[#112426] tabular-nums">
+                                  {r.fileNumber}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                              </>
+                            )}
                             <span>{r.category}</span>
                             <span aria-hidden="true">·</span>
                             <span>{formatTestDate(r.testDate)}</span>
+                            {r.patientType === 'OUTPATIENT' && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#FEF5E7] text-[#B45309] text-[10px] font-bold">
+                                O.P
+                              </span>
+                            )}
                             {r.attachmentCount > 0 && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -822,7 +857,7 @@ export function GroupWorkspace({
                             )}
                           </div>
                           <p className="mt-1 text-[15px] font-semibold text-[#112426] truncate">
-                            {r.patientName}
+                            {r.patientName || r.fileNumber || '—'}
                           </p>
                           <div className="mt-0.5 flex items-center gap-2 flex-wrap">
                             <span className="text-xs text-[#526669] truncate">{r.testName}</span>

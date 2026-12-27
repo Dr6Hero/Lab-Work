@@ -23,6 +23,7 @@ import {
   MAX_ALLOWED_ADMINS,
   type GroupMember,
   type LabGroup,
+  type PublicProfile,
 } from '../types';
 import {
   createAdminInvite,
@@ -35,7 +36,7 @@ import {
   subscribeGroupMembers,
   updateGroupSettings,
 } from '../services/labpassService';
-import { logAuditEvent } from '../services/collabService';
+import { fetchPublicProfilesByIds, logAuditEvent } from '../services/collabService';
 import { extractFriendlyErrorMessage } from '../lib/firebase';
 import {
   copyToClipboard,
@@ -44,6 +45,7 @@ import {
   getInitials,
   isVerifiedOwner,
   shareText,
+  toImageDataUrl,
 } from '../lib/utils';
 
 interface TeamTabProps {
@@ -61,6 +63,7 @@ export function TeamTab({
 }: TeamTabProps) {
   const isExclusiveOwner = isVerifiedOwner(user);
   const [members, setMembers] = useState<GroupMember[]>([]);
+  const [profilesByUid, setProfilesByUid] = useState<Record<string, PublicProfile>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
@@ -94,6 +97,12 @@ export function TeamTab({
       (list) => {
         setMembers(list);
         setLoading(false);
+        const staffIds = list
+          .filter((m) => m.role === 'admin' || m.role === 'doctor')
+          .map((m) => m.userId);
+        if (staffIds.length > 0) {
+          void fetchPublicProfilesByIds(staffIds).then((map) => setProfilesByUid(map));
+        }
       },
       (err) => {
         setError(extractFriendlyErrorMessage(err, 'Could not load team members.'));
@@ -597,6 +606,11 @@ export function TeamTab({
               const isAdmin = m.role === 'admin';
               const isDoctor = m.role === 'doctor';
               const isBusy = busyUid === m.userId;
+              const profile = profilesByUid[m.userId];
+              const displayName = profile?.displayName || m.displayName;
+              const avatarSrc = profile?.photoBase64
+                ? toImageDataUrl(profile.photoBase64, 'image/jpeg')
+                : '';
 
               return (
                 <div
@@ -605,7 +619,7 @@ export function TeamTab({
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className={`w-10 h-10 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ${
+                      className={`w-10 h-10 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 overflow-hidden ${
                         isAdmin
                           ? 'bg-[#0B6A6C] text-white'
                           : isDoctor
@@ -613,20 +627,24 @@ export function TeamTab({
                           : 'bg-[#E8F3F3] text-[#0B6A6C]'
                       }`}
                     >
-                      {getInitials(m.displayName)}
+                      {avatarSrc ? (
+                        <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover" />
+                      ) : (
+                        getInitials(displayName)
+                      )}
                     </div>
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[#112426] truncate">
-                        {m.displayName}
+                        {displayName}
                         {isSelf ? ' (You)' : ''}
                       </p>
-                      <p className="text-xs text-[#526669] flex items-center gap-1.5">
+                      <p className="text-xs text-[#526669] flex items-center gap-1.5 flex-wrap">
                         {isAdmin ? (
-                          <Shield className="w-3 h-3 text-[#0B6A6C]" />
+                          <Shield className="w-3 h-3 text-[#0B6A6C] shrink-0" />
                         ) : isDoctor ? (
-                          <Stethoscope className="w-3 h-3 text-[#0B6A6C]" />
+                          <Stethoscope className="w-3 h-3 text-[#0B6A6C] shrink-0" />
                         ) : (
-                          <Users className="w-3 h-3 text-[#6E8285]" />
+                          <Users className="w-3 h-3 text-[#6E8285] shrink-0" />
                         )}
                         <span className={isAdmin || isDoctor ? 'text-[#0B6A6C] font-medium' : ''}>
                           {isOwner
@@ -637,6 +655,23 @@ export function TeamTab({
                             ? 'Doctor'
                             : 'Visitor'}
                         </span>
+                        {profile?.jobTitle && (
+                          <>
+                            <span className="text-[#9AA8AA]">·</span>
+                            <span className="text-[#112426] font-medium truncate">{profile.jobTitle}</span>
+                          </>
+                        )}
+                        {isDoctor && profile?.specialty && (
+                          <>
+                            <span className="text-[#9AA8AA]">·</span>
+                            <span className="truncate">{profile.specialty}</span>
+                          </>
+                        )}
+                        {profile?.username && (
+                          <span className="font-mono text-[11px] text-[#6E8285]">
+                            @{profile.username}
+                          </span>
+                        )}
                       </p>
                     </div>
                   </div>

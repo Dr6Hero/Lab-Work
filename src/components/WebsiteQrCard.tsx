@@ -14,8 +14,8 @@ interface WebsiteQrCardProps {
 }
 
 export function WebsiteQrCard({
-  title = 'Scan to Open LabPass',
-  subtitle = 'Point any phone camera at this QR code',
+  title = 'Single Patient QR',
+  subtitle = 'Opens Search directly after sign-in — filter by group anytime',
   className = '',
   onClose,
 }: WebsiteQrCardProps) {
@@ -33,7 +33,7 @@ export function WebsiteQrCard({
   const handleShareLink = async () => {
     const res = await shareText(
       'LabPass — Clinical Lab Results',
-      `Open LabPass to access your lab results:\n${PUBLIC_SITE_URL}`
+      `Open LabPass to search your lab results:\n${PUBLIC_SITE_URL}`
     );
     if (res === 'copied') {
       setCopiedLink(true);
@@ -78,7 +78,7 @@ export function WebsiteQrCard({
 
       ctx.fillStyle = '#112426';
       ctx.font = '600 34px "Plus Jakarta Sans", system-ui, sans-serif';
-      ctx.fillText('Scan to open LabPass', size / 2, 995);
+      ctx.fillText('Scan to search your lab results', size / 2, 995);
 
       ctx.fillStyle = '#526669';
       ctx.font = '500 28px "JetBrains Mono", ui-monospace, monospace';
@@ -89,7 +89,7 @@ export function WebsiteQrCard({
       const pngUrl = canvas.toDataURL('image/png');
       const a = document.createElement('a');
       a.href = pngUrl;
-      a.download = 'LabPass-Website-QR.png';
+      a.download = 'LabPass-Patient-QR.png';
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -108,7 +108,7 @@ export function WebsiteQrCard({
     >
       <div className="flex items-start justify-between gap-4 pb-5 border-b border-[#E9EFEF]">
         <div>
-          <p className="text-xs font-semibold text-[#0B6A6C]">Main Website QR</p>
+          <p className="text-xs font-semibold text-[#0B6A6C]">Universal Patient QR</p>
           <h2 className="mt-1 text-lg font-semibold text-[#112426]">{title}</h2>
           <p className="mt-0.5 text-xs text-[#526669]">{subtitle}</p>
         </div>

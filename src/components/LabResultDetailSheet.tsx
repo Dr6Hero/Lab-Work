@@ -124,6 +124,7 @@ export function LabResultDetailSheet({
   const [fetchedHistory, setFetchedHistory] = useState<LabResult[]>([]);
   useEffect(() => {
     if (patientHistory && patientHistory.length > 0) return;
+    if (!result.fileNumber || !result.fileNumber.trim()) return;
     let active = true;
     void fetchPatientHistoryByFileNumber(groupId, result.fileNumber).then((list) => {
       if (active) setFetchedHistory(list);
@@ -401,16 +402,25 @@ export function LabResultDetailSheet({
           <div className="px-5 py-4 border-b border-[#E9EFEF] flex items-start justify-between gap-4 shrink-0">
             <div className="min-w-0">
               <div className="flex items-center gap-2 text-xs text-[#526669] flex-wrap">
-                <span dir="ltr" className="font-mono tabular-nums font-semibold text-[#112426]">
-                  {result.fileNumber}
-                </span>
-                <span aria-hidden="true">·</span>
+                {result.fileNumber && (
+                  <>
+                    <span dir="ltr" className="font-mono tabular-nums font-semibold text-[#112426]">
+                      {result.fileNumber}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
                 <span>{result.category}</span>
                 <span aria-hidden="true">·</span>
                 <span dir="ltr">{formatTestDate(result.testDate)}</span>
+                {result.patientType === 'OUTPATIENT' && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#FEF5E7] text-[#B45309] text-[10px] font-bold">
+                    O.P · Outpatient
+                  </span>
+                )}
               </div>
               <h2 className="mt-1 text-lg sm:text-xl font-bold text-[#112426] truncate">
-                {result.patientName}
+                {result.patientName || result.fileNumber || '—'}
               </h2>
               <div className="mt-1 flex items-center gap-2.5 flex-wrap">
                 <span className="text-sm text-[#526669]">{result.testName}</span>

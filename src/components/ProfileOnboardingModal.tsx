@@ -75,6 +75,10 @@ export function ProfileOnboardingModal({
       setError('Full name and job title are required.');
       return;
     }
+    if (role === 'admin' && displayName.trim().split(/\s+/).filter(Boolean).length < 3) {
+      setError('Please enter the full triple name (first, father, and grandfather name).');
+      return;
+    }
     if (isDoctor && (!specialty.trim() || !graduationYear.trim() || !university.trim())) {
       setError('Specialty, graduation year, and college/university are required for doctors.');
       return;
@@ -225,16 +229,16 @@ export function ProfileOnboardingModal({
                 className="min-h-[40px] px-4 rounded-xl bg-[#E8F3F3] text-[#0B6A6C] text-xs font-semibold hover:bg-[#d7ebeb] inline-flex items-center gap-1.5 cursor-pointer"
               >
                 <Camera className="w-3.5 h-3.5" />
-                {avatarSrc ? 'Change photo' : 'Upload photo'}
+                {avatarSrc ? 'Change photo (optional)' : 'Upload photo (optional)'}
               </button>
-              <p className="mt-1 text-[11px] text-[#6E8285]">Square headshot, auto-compressed.</p>
+              <p className="mt-1 text-[11px] text-[#6E8285]">Optional — initials show if skipped.</p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
               <label htmlFor="prof-name" className="block text-xs font-semibold text-[#112426] mb-1">
-                Full name *
+                {role === 'admin' ? 'Full triple name *' : 'Full name *'}
               </label>
               <input
                 id="prof-name"
@@ -243,9 +247,12 @@ export function ProfileOnboardingModal({
                 maxLength={120}
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
-                placeholder={isDoctor ? 'Dr. Ali Hassan' : 'Full name'}
+                placeholder={isDoctor ? 'Dr. Ali Hassan' : 'e.g., Ali Hassan Mohammed'}
                 className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C]"
               />
+              {role === 'admin' && (
+                <p className="mt-1 text-[11px] text-[#6E8285]">First, father, and grandfather name.</p>
+              )}
             </div>
 
             <div>

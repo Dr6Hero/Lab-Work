@@ -87,18 +87,20 @@ export function sortResultsNewestFirst(results: LabResult[]): LabResult[] {
 export function groupResultsByPatient(results: LabResult[]): PatientGroup[] {
   const map = new Map<string, LabResult[]>();
   for (const r of results) {
-    const key = (r.fileNumberLower || r.fileNumber.trim().toLowerCase() || r.id).trim();
+    const fileKey = (r.fileNumberLower || r.fileNumber.trim().toLowerCase()).trim();
+    const nameKey = (r.patientNameLower || r.patientName.trim().toLowerCase()).trim();
+    const key = fileKey ? `f:${fileKey}` : nameKey ? `n:${nameKey}` : `id:${r.id}`;
     const list = map.get(key);
     if (list) list.push(r);
     else map.set(key, [r]);
   }
   const groups: PatientGroup[] = [];
-  for (const list of map.values()) {
+  for (const [key, list] of map.entries()) {
     const sorted = sortResultsNewestFirst(list);
     const latest = sorted[0];
     groups.push({
       fileNumber: latest.fileNumber,
-      fileNumberLower: latest.fileNumberLower || latest.fileNumber.toLowerCase(),
+      fileNumberLower: latest.fileNumberLower || latest.fileNumber.toLowerCase() || key,
       patientName: latest.patientName,
       patientNameLower: latest.patientNameLower || latest.patientName.toLowerCase(),
       visits: sorted,

@@ -46,6 +46,7 @@ import {
   type LabResultInput,
   type MemberRole,
   type Membership,
+  type PatientType,
 } from '../types';
 import {
   db,
@@ -1249,7 +1250,8 @@ function sanitizeMetrics(metrics: LabMetric[]): LabMetric[] {
 export async function createLabResult(
   user: User,
   groupId: string,
-  input: LabResultInput
+  input: LabResultInput,
+  actorDisplayName?: string
 ): Promise<string> {
   const fileNumber = input.fileNumber.trim().slice(0, 64);
   const patientName = input.patientName.trim().slice(0, 120);
@@ -1258,8 +1260,8 @@ export async function createLabResult(
   const summary = input.summary.trim().slice(0, 1000);
   const testDate = input.testDate.trim().slice(0, 32);
 
-  if (!fileNumber || !patientName || !testName) {
-    throw new Error('File number, patient name, and test name are required.');
+  if ((!fileNumber && !patientName) || !testName) {
+    throw new Error('Enter at least a patient name or file number, plus the test name.');
   }
 
   const ref = doc(collection(db, 'groups', groupId, 'lab_results'));
@@ -1276,9 +1278,15 @@ export async function createLabResult(
     summary,
     metrics: sanitizeMetrics(input.metrics),
     testDate,
+    patientType: input.patientType === 'OUTPATIENT' ? 'OUTPATIENT' : 'REGULAR',
     attachmentCount: 0,
     uploadedBy: user.uid,
-    uploadedByName: (user.displayName || user.email?.split('@')[0] || 'Admin').slice(0, 120),
+    uploadedByName: (
+      actorDisplayName ||
+      user.displayName ||
+      user.email?.split('@')[0] ||
+      'Admin'
+    ).slice(0, 120),
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -1304,8 +1312,8 @@ export async function updateLabResult(
   const summary = input.summary.trim().slice(0, 1000);
   const testDate = input.testDate.trim().slice(0, 32);
 
-  if (!fileNumber || !patientName || !testName) {
-    throw new Error('File number, patient name, and test name are required.');
+  if ((!fileNumber && !patientName) || !testName) {
+    throw new Error('Enter at least a patient name or file number, plus the test name.');
   }
 
   const path = `groups/${groupId}/lab_results/${resultId}`;
@@ -1322,10 +1330,47 @@ export async function updateLabResult(
       summary,
       metrics: sanitizeMetrics(input.metrics),
       testDate,
+      patientType: input.patientType === 'OUTPATIENT' ? 'OUTPATIENT' : 'REGULAR',
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePatientTypeForMatches(
+  groupId: string,
+  fileNumber: string,
+  patientName: string,
+  nextType: PatientType
+): Promise<void> {
+  const fileLower = fileNumber.trim().toLowerCase();
+  const nameLower = patientName.trim().toLowerCase();
+  if (!fileLower && !nameLower) return;
+
+  const path = `groups/${groupId}/lab_results`;
+  try {
+    const snap = await getDocs(query(collection(db, 'groups', groupId, 'lab_results'), limit(200)));
+    const matches = snap.docs.filter((d) => {
+      const data = d.data() as Partial<LabResult>;
+      const rf = (data.fileNumberLower || data.fileNumber || '').trim().toLowerCase();
+      const rn = (data.patientNameLower || data.patientName || '').trim().toLowerCase();
+      return (fileLower && rf === fileLower) || (nameLower && rn === nameLower);
+    });
+    if (matches.length === 0) return;
+
+    const batch = writeBatch(db);
+    matches.forEach((d) => {
+      batch.update(d.ref, {
+        patientType: nextType,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    await batch.commit();
+  } catch (error) {
+    if (!isPermissionDeniedError(error)) {
+      handleFirestoreError(error, OperationType.UPDATE, path);
+    }
   }
 }
 

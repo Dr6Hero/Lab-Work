@@ -9,6 +9,7 @@ import {
   MessageSquare,
   Plus,
   QrCode,
+  Search,
   Shield,
   Stethoscope,
   Users,
@@ -44,6 +45,7 @@ interface GroupsHubProps {
   onOpenAnnouncements: () => void;
   onOpenAuditLog?: () => void;
   onOpenChangeRequests?: () => void;
+  onBackToSearch?: () => void;
   onOpenProfile?: () => void;
   onSelectGroup: (groupId: string, roleHint: MemberRole, nameHint: string) => void;
   onOpenScanner: () => void;
@@ -65,6 +67,7 @@ export function GroupsHub({
   onOpenAnnouncements,
   onOpenAuditLog,
   onOpenChangeRequests,
+  onBackToSearch,
   onOpenProfile,
   onSelectGroup,
   onOpenScanner,
@@ -135,6 +138,16 @@ export function GroupsHub({
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {onBackToSearch && (
+              <button
+                type="button"
+                onClick={onBackToSearch}
+                className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-lg text-xs font-semibold text-[#0B6A6C] bg-[#E8F3F3] hover:bg-[#d7ebeb] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+                <span>{t.isAr ? 'البحث' : 'Search'}</span>
+              </button>
+            )}
             {showLanguageToggle && (
               <LanguageToggleButton lang={effectiveLang} onToggle={onToggleLanguage} />
             )}

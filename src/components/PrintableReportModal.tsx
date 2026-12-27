@@ -77,7 +77,7 @@ export function PrintableReportModal({
             <div className="text-end">
               <p className="text-xs font-semibold text-[#6E8285]">{t.fileNumberLabel}</p>
               <p dir="ltr" className="font-mono text-base font-bold text-[#112426]">
-                {fileNumber}
+                {fileNumber || '—'}
               </p>
             </div>
           </header>
@@ -87,7 +87,14 @@ export function PrintableReportModal({
               <p className="text-[11px] font-medium text-[#6E8285]">
                 {t.isAr ? 'اسم المريض' : 'Patient Name'}
               </p>
-              <p className="font-bold text-[#112426]">{patientName}</p>
+              <p className="font-bold text-[#112426] flex items-center gap-2 flex-wrap">
+                <span>{patientName || fileNumber || '—'}</span>
+                {visits[0]?.patientType === 'OUTPATIENT' && (
+                  <span className="px-1.5 py-0.5 rounded bg-[#FEF5E7] text-[#B45309] text-[10px] font-bold">
+                    O.P
+                  </span>
+                )}
+              </p>
             </div>
             <div>
               <p className="text-[11px] font-medium text-[#6E8285]">

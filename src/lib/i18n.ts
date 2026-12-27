@@ -30,11 +30,13 @@ export function translateRole(role: MemberRole | 'owner', lang: AppLang): string
     if (role === 'owner') return 'المالك';
     if (role === 'admin') return 'مشرف';
     if (role === 'doctor') return 'طبيب';
+    if (role === 'workstation') return 'محطة مختبر';
     return 'زائر';
   }
   if (role === 'owner') return 'Owner';
   if (role === 'admin') return 'Admin';
   if (role === 'doctor') return 'Doctor';
+  if (role === 'workstation') return 'Workstation';
   return 'Visitor';
 }
 

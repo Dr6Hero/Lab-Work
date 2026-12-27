@@ -8,6 +8,7 @@ import {
   MAX_SEARCH_TOKENS,
   OWNER_EMAIL,
   VISITOR_QR_PREFIX,
+  WORKSTATION_QR_PREFIX,
   type FirestoreTimestamp,
   type LabResult,
   type ParsedScanPayload,
@@ -51,6 +52,10 @@ export function formatAdminPayload(inviteCode: string): string {
 
 export function formatDoctorPayload(inviteCode: string): string {
   return `${DOCTOR_QR_PREFIX}${inviteCode.trim().toUpperCase()}`;
+}
+
+export function formatWorkstationPayload(inviteCode: string): string {
+  return `${WORKSTATION_QR_PREFIX}${inviteCode.trim().toUpperCase()}`;
 }
 
 export function cleanUsername(raw: string): string {
@@ -135,6 +140,13 @@ export function parseLabPassPayload(raw: string): ParsedScanPayload {
     return {
       type: 'doctor',
       code: cleanCodeInput(trimmed.slice(DOCTOR_QR_PREFIX.length)),
+      raw: trimmed,
+    };
+  }
+  if (upper.startsWith(WORKSTATION_QR_PREFIX)) {
+    return {
+      type: 'workstation',
+      code: cleanCodeInput(trimmed.slice(WORKSTATION_QR_PREFIX.length)),
       raw: trimmed,
     };
   }

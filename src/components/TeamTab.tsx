@@ -7,6 +7,7 @@ import {
   Copy,
   Loader2,
   Lock,
+  Monitor,
   QrCode,
   Share2,
   Shield,
@@ -28,11 +29,13 @@ import {
 import {
   createAdminInvite,
   createDoctorInvite,
+  createWorkstationInvite,
   demoteAdminToVisitor,
   promoteMemberToAdmin,
   removeGroupMember,
   revokeAdminInvite,
   revokeDoctorInvite,
+  revokeWorkstationInvite,
   subscribeGroupMembers,
   updateGroupSettings,
 } from '../services/labpassService';
@@ -42,6 +45,7 @@ import {
   copyToClipboard,
   formatAdminPayload,
   formatDoctorPayload,
+  formatWorkstationPayload,
   getInitials,
   isVerifiedOwner,
   shareText,
@@ -79,6 +83,11 @@ export function TeamTab({
   const [generatingDoctorInvite, setGeneratingDoctorInvite] = useState(false);
   const [copiedDoctorInvite, setCopiedDoctorInvite] = useState(false);
   const [revokingDoctorInvite, setRevokingDoctorInvite] = useState(false);
+
+  const [workstationInviteCode, setWorkstationInviteCode] = useState<string | null>(null);
+  const [generatingWorkstationInvite, setGeneratingWorkstationInvite] = useState(false);
+  const [copiedWorkstationInvite, setCopiedWorkstationInvite] = useState(false);
+  const [revokingWorkstationInvite, setRevokingWorkstationInvite] = useState(false);
 
   const [maxAdminsInput, setMaxAdminsInput] = useState(String(group.maxAdmins || DEFAULT_MAX_ADMINS));
   const [allowDoctorsInput, setAllowDoctorsInput] = useState(group.allowDoctors !== false);
@@ -119,6 +128,9 @@ export function TeamTab({
   const fillPct = Math.min(100, Math.round((adminCount / Math.max(1, maxAdmins)) * 100));
   const invitePayload = inviteCode ? formatAdminPayload(inviteCode) : '';
   const doctorInvitePayload = doctorInviteCode ? formatDoctorPayload(doctorInviteCode) : '';
+  const workstationInvitePayload = workstationInviteCode
+    ? formatWorkstationPayload(workstationInviteCode)
+    : '';
 
   const showTempMessage = (msg: string) => {
     setActionMsg(msg);
@@ -245,6 +257,71 @@ export function TeamTab({
     const res = await shareText(`${group.name} — Doctor Invite`, text);
     if (res === 'copied') {
       showTempMessage('Doctor invite details copied.');
+    }
+  };
+
+  const handleGenerateWorkstationInvite = async () => {
+    if (!isExclusiveOwner) return;
+    setGeneratingWorkstationInvite(true);
+    setError(null);
+    try {
+      const code = await createWorkstationInvite(user, group);
+      setWorkstationInviteCode(code);
+      await logAuditEvent(
+        user,
+        group.id,
+        group.name,
+        'owner',
+        'WORKSTATION_INVITE_CREATED',
+        `Created lab laptop workstation invite code ${code}.`,
+        code
+      );
+    } catch (err) {
+      setError(extractFriendlyErrorMessage(err, 'Could not create workstation invite.'));
+    } finally {
+      setGeneratingWorkstationInvite(false);
+    }
+  };
+
+  const handleRevokeWorkstationInvite = async () => {
+    if (!isExclusiveOwner || !workstationInviteCode) return;
+    setRevokingWorkstationInvite(true);
+    setError(null);
+    try {
+      await revokeWorkstationInvite(workstationInviteCode);
+      await logAuditEvent(
+        user,
+        group.id,
+        group.name,
+        'owner',
+        'WORKSTATION_INVITE_REVOKED',
+        `Revoked lab laptop workstation invite code ${workstationInviteCode}.`,
+        workstationInviteCode
+      );
+      setWorkstationInviteCode(null);
+      showTempMessage('Lab laptop invite revoked.');
+    } catch (err) {
+      setError(extractFriendlyErrorMessage(err, 'Could not revoke workstation invite.'));
+    } finally {
+      setRevokingWorkstationInvite(false);
+    }
+  };
+
+  const handleCopyWorkstationInvite = async () => {
+    if (!workstationInviteCode) return;
+    const ok = await copyToClipboard(workstationInviteCode);
+    if (ok) {
+      setCopiedWorkstationInvite(true);
+      setTimeout(() => setCopiedWorkstationInvite(false), 1800);
+    }
+  };
+
+  const handleShareWorkstationInvite = async () => {
+    if (!workstationInviteCode) return;
+    const text = `Connect the Lab Laptop to ${group.name} on LabPass\nWorkstation Code: ${workstationInviteCode}\nQR Payload: ${workstationInvitePayload}`;
+    const res = await shareText(`${group.name} — Lab Laptop Code`, text);
+    if (res === 'copied') {
+      showTempMessage('Lab laptop invite details copied.');
     }
   };
 
@@ -573,6 +650,107 @@ export function TeamTab({
         </section>
       )}
 
+      {/* Owner-Only: Lab Laptop Workstation Invite Card */}
+      {isExclusiveOwner && (
+        <section className="bg-white border border-[#DDE5E5] rounded-2xl p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-[#112426] flex items-center gap-2">
+                <Monitor className="w-4 h-4 text-[#0B6A6C]" />
+                Lab laptop workstation
+              </h2>
+              <p className="mt-0.5 text-xs text-[#526669]">
+                Give the dedicated lab laptop a read-only search &amp; print code ({`LABPASS:W:...`}). Works even when visitor access is locked, with zero edit/delete or private doctor notes access.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={generatingWorkstationInvite}
+              onClick={() => void handleGenerateWorkstationInvite()}
+              className="min-h-[46px] px-5 rounded-xl bg-white border border-[#0B6A6C]/45 text-[#0B6A6C] text-sm font-semibold hover:bg-[#E8F3F3] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              {generatingWorkstationInvite ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Monitor className="w-4 h-4" />
+              )}
+              {workstationInviteCode ? 'New Lab Laptop Code' : 'Create Lab Laptop Code'}
+            </button>
+          </div>
+
+          {workstationInviteCode && (
+            <div className="mt-5 pt-5 border-t border-[#E9EFEF]">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#0B6A6C]">Active workstation code</p>
+                  <p className="font-mono text-lg font-bold tracking-wider text-[#112426] mt-0.5 tabular-nums">
+                    {workstationInviteCode}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWorkstationInviteCode(null)}
+                  aria-label="Hide workstation invite card"
+                  className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#526669] hover:bg-[#F4F7F7] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-col sm:flex-row items-center gap-5">
+                <div className="p-3 bg-white border border-[#0B6A6C]/30 rounded-2xl shrink-0">
+                  <QRCodeSVG
+                    value={workstationInvitePayload}
+                    size={148}
+                    level="M"
+                    fgColor="#112426"
+                    bgColor="#FFFFFF"
+                  />
+                </div>
+                <div className="flex-1 w-full space-y-2.5 text-center sm:text-left">
+                  <p className="font-mono text-xs text-[#526669] break-all">
+                    {workstationInvitePayload}
+                  </p>
+                  <p className="text-xs text-[#6E8285] leading-relaxed">
+                    Sign in on the lab laptop via the <strong>Lab Laptop</strong> tab, then enter this code once to connect this lab group. Remove the workstation from Members below to revoke access immediately.
+                  </p>
+                  <div className="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyWorkstationInvite()}
+                      className="min-h-[42px] px-3.5 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedWorkstationInvite ? <Check className="w-3.5 h-3.5 text-[#0D7A56]" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedWorkstationInvite ? 'Copied' : 'Copy code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleShareWorkstationInvite()}
+                      className="min-h-[42px] px-3.5 rounded-xl bg-[#E8F3F3] text-[#0B6A6C] text-xs font-semibold hover:bg-[#d7ebeb] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      Share
+                    </button>
+                    <button
+                      type="button"
+                      disabled={revokingWorkstationInvite}
+                      onClick={() => void handleRevokeWorkstationInvite()}
+                      className="min-h-[42px] px-3.5 rounded-xl text-[#B91C1C] text-xs font-semibold hover:bg-[#FDECEC] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Revoke
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {actionMsg && (
         <div className="p-3 rounded-xl bg-[#ECF7F2] text-xs font-medium text-[#0D7A56]">
           {actionMsg}
@@ -605,6 +783,7 @@ export function TeamTab({
               const isSelf = m.userId === user.uid;
               const isAdmin = m.role === 'admin';
               const isDoctor = m.role === 'doctor';
+              const isWorkstation = m.role === 'workstation';
               const isBusy = busyUid === m.userId;
               const profile = profilesByUid[m.userId];
               const displayName = profile?.displayName || m.displayName;
@@ -624,11 +803,15 @@ export function TeamTab({
                           ? 'bg-[#0B6A6C] text-white'
                           : isDoctor
                           ? 'bg-white border-2 border-[#0B6A6C] text-[#0B6A6C]'
+                          : isWorkstation
+                          ? 'bg-[#112426] text-white'
                           : 'bg-[#E8F3F3] text-[#0B6A6C]'
                       }`}
                     >
                       {avatarSrc ? (
                         <img src={avatarSrc} alt={displayName} className="w-full h-full object-cover" />
+                      ) : isWorkstation ? (
+                        <Monitor className="w-4 h-4" />
                       ) : (
                         getInitials(displayName)
                       )}
@@ -643,16 +826,20 @@ export function TeamTab({
                           <Shield className="w-3 h-3 text-[#0B6A6C] shrink-0" />
                         ) : isDoctor ? (
                           <Stethoscope className="w-3 h-3 text-[#0B6A6C] shrink-0" />
+                        ) : isWorkstation ? (
+                          <Monitor className="w-3 h-3 text-[#112426] shrink-0" />
                         ) : (
                           <Users className="w-3 h-3 text-[#6E8285] shrink-0" />
                         )}
-                        <span className={isAdmin || isDoctor ? 'text-[#0B6A6C] font-medium' : ''}>
+                        <span className={isAdmin || isDoctor || isWorkstation ? 'text-[#0B6A6C] font-medium' : ''}>
                           {isOwner
                             ? 'Owner · Admin'
                             : isAdmin
                             ? 'Admin'
                             : isDoctor
                             ? 'Doctor'
+                            : isWorkstation
+                            ? 'Lab Workstation (Read-only)'
                             : 'Visitor'}
                         </span>
                         {profile?.jobTitle && (
@@ -676,9 +863,9 @@ export function TeamTab({
                     </div>
                   </div>
 
-                  {!isOwner && !isSelf && (isExclusiveOwner || (!isAdmin && !isDoctor)) && (
+                  {!isOwner && !isSelf && (isExclusiveOwner || (!isAdmin && !isDoctor && !isWorkstation)) && (
                     <div className="flex items-center gap-2 shrink-0 ml-auto">
-                      {isExclusiveOwner && !isDoctor && (
+                      {isExclusiveOwner && !isDoctor && !isWorkstation && (
                         isAdmin ? (
                           <button
                             type="button"

@@ -15,13 +15,14 @@ export const MAX_AVATAR_BASE64_CHARS = 120000;
 export const VISITOR_QR_PREFIX = 'LABPASS:V:';
 export const ADMIN_QR_PREFIX = 'LABPASS:A:';
 export const DOCTOR_QR_PREFIX = 'LABPASS:D:';
+export const WORKSTATION_QR_PREFIX = 'LABPASS:W:';
 
 export const ANNOUNCEMENT_TITLE_MIN = 2;
 export const ANNOUNCEMENT_TITLE_MAX = 100;
 export const ANNOUNCEMENT_BODY_MIN = 2;
 export const ANNOUNCEMENT_BODY_MAX = 1000;
 
-export type MemberRole = 'admin' | 'visitor' | 'doctor';
+export type MemberRole = 'admin' | 'visitor' | 'doctor' | 'workstation';
 export type LabResultStatus = 'NORMAL' | 'ATTENTION' | 'CRITICAL' | 'PENDING';
 export type PatientType = 'OUTPATIENT' | 'REGULAR';
 export type MetricFlag = '' | 'NORMAL' | 'HIGH' | 'LOW' | 'CRITICAL';
@@ -82,6 +83,13 @@ export interface AdminInviteDoc {
 }
 
 export interface DoctorInviteDoc {
+  groupId: string;
+  groupName: string;
+  createdBy: string;
+  createdAt: FirestoreTimestamp;
+}
+
+export interface WorkstationInviteDoc {
   groupId: string;
   groupName: string;
   createdBy: string;
@@ -182,7 +190,7 @@ export interface LabResultInput {
 }
 
 export interface ParsedScanPayload {
-  type: 'visitor' | 'admin' | 'doctor' | 'unknown';
+  type: 'visitor' | 'admin' | 'doctor' | 'workstation' | 'unknown';
   code: string;
   raw: string;
 }

@@ -187,7 +187,7 @@ export function GroupWorkspace({
         }
         setAccessRemoved(false);
         setRole(member.role);
-        if (member.role === 'visitor' && (tab === 'results' || tab === 'team')) {
+        if ((member.role === 'visitor' || member.role === 'workstation') && (tab === 'results' || tab === 'team')) {
           setTab('search');
         } else if (member.role === 'doctor' && (tab === 'results' || tab === 'team')) {
           setTab('search');
@@ -888,7 +888,7 @@ export function GroupWorkspace({
                 <SearchResultsTab
                   groupId={group.id}
                   lang={effectiveLang}
-                  isLocked={isLocked}
+                  isLocked={isLocked && role !== 'workstation'}
                   isAdmin={isAdmin}
                   isDoctor={isDoctor}
                   onSelectResult={(r) => setSelectedResult(r)}

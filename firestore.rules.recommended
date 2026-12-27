@@ -1,12 +1,8 @@
 rules_version = '2';
 
-// LabPass Recommended Firestore Security Rules
+// LabPass Firestore Security Rules
 // Database: ai-studio-android-a837bce8-9b9d-48a9-b6b7-ce3cd53cf30e
 // Project:  gen-lang-client-0522170440
-//
-// IMPORTANT: Review and paste these rules into Firebase Console ->
-// Firestore Database -> (ai-studio-android-a837bce8-9b9d-48a9-b6b7-ce3cd53cf30e) -> Rules -> Publish
-// Also enable Email/Password sign-in provider in Firebase Authentication for Doctor accounts.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -45,6 +41,18 @@ service cloud.firestore {
         && groupDoc(groupId).data.get('allowDoctors', true) == true;
     }
 
+    function isGroupWorkstation(groupId) {
+      return isMember(groupId)
+        && memberDoc(groupId, request.auth.uid).data.role == 'workstation';
+    }
+
+    function isValidWorkstationInvite(groupId, inviteCode) {
+      return inviteCode is string
+        && inviteCode.size() >= 4
+        && exists(/databases/$(database)/documents/workstation_invites/$(inviteCode))
+        && get(/databases/$(database)/documents/workstation_invites/$(inviteCode)).data.groupId == groupId;
+    }
+
     function isDoctorOrOwner(groupId) {
       return isOwner() || isGroupDoctor(groupId);
     }
@@ -53,7 +61,7 @@ service cloud.firestore {
       return groupDoc(groupId).data.get('isLocked', false) != true;
     }
 
-    // ─── Private User Profiles ───
+    // Private User Profiles (never publicly readable)
     match /users/{userId} {
       allow read, create, update: if isSignedIn() && request.auth.uid == userId;
       allow delete: if false;
@@ -68,7 +76,7 @@ service cloud.firestore {
       }
     }
 
-    // ─── Public Professional Profiles (STRICTLY NO EMAIL) ───
+    // Public Professional Profiles (STRICTLY NO EMAIL OR PASSWORD)
     match /public_profiles/{userId} {
       allow get, list: if isSignedIn();
       allow create, update: if isSignedIn()
@@ -78,7 +86,7 @@ service cloud.firestore {
       allow delete: if isOwner();
     }
 
-    // ─── Unique Username Reservations ───
+    // Unique Username Reservations
     match /usernames/{usernameLower} {
       allow get: if isSignedIn();
       allow list: if false;
@@ -91,7 +99,7 @@ service cloud.firestore {
         && (resource.data.userId == request.auth.uid || isOwner());
     }
 
-    // ─── Invite / Join Code Lookups (get only, non-listable) ───
+    // Invite & Join Code Lookups (get only, non-listable)
     match /join_codes/{joinCode} {
       allow get: if isSignedIn();
       allow list: if false;
@@ -110,27 +118,32 @@ service cloud.firestore {
       allow create, delete: if isOwner();
     }
 
-    // ─── Targeted Announcements & Alerts ───
+    match /workstation_invites/{inviteCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, delete: if isOwner();
+    }
+
+    // Targeted Announcements & Automatic Alerts
     match /announcements/{announcementId} {
       allow read: if isSignedIn();
       allow create: if isOwner()
-        || (isSignedIn() && request.resource.data.type in ['CRITICAL_RESULT', 'MENTION']);
+        || (isSignedIn() && request.resource.data.get('type', '') in ['CRITICAL_RESULT', 'MENTION']);
       allow delete: if isOwner();
       allow update: if false;
     }
 
-    // ─── Admin-to-Owner Change Requests ───
+    // Admin-to-Owner Change Requests
     match /change_requests/{requestId} {
       allow read: if isOwner()
         || (isSignedIn() && resource.data.requesterUid == request.auth.uid);
       allow create: if isSignedIn()
         && request.resource.data.requesterUid == request.auth.uid
         && request.resource.data.status == 'OPEN';
-      allow update: if isOwner();
-      allow delete: if isOwner();
+      allow update, delete: if isOwner();
     }
 
-    // ─── Lab Groups ───
+    // Lab Groups
     match /groups/{groupId} {
       allow get: if isMember(groupId) || isOwner();
       allow list: if false;
@@ -147,52 +160,72 @@ service cloud.firestore {
         );
       allow delete: if isOwner();
 
-      // ─── Members ───
+      // Members
       match /members/{memberUid} {
-        allow get: if isOwner() || (isSignedIn() && request.auth.uid == memberUid) || isGroupAdmin(groupId) || isGroupDoctor(groupId);
+        allow get: if isOwner()
+          || (isSignedIn() && request.auth.uid == memberUid)
+          || isGroupAdmin(groupId)
+          || isGroupDoctor(groupId);
         allow list: if isOwner() || isGroupAdmin(groupId) || isGroupDoctor(groupId);
         allow create: if isOwner()
           || (
             isSignedIn()
             && request.auth.uid == memberUid
-            && groupNotLocked(groupId)
+            && (
+              (
+                request.resource.data.get('role', 'visitor') == 'workstation'
+                && isValidWorkstationInvite(groupId, request.resource.data.get('inviteCode', ''))
+              )
+              || (
+                request.resource.data.get('role', 'visitor') != 'workstation'
+                && groupNotLocked(groupId)
+              )
+            )
           );
         allow update: if isOwner()
           || (
             isSignedIn()
             && request.auth.uid == memberUid
-            && request.resource.data.role == resource.data.role
             && request.resource.data.joinedAt == resource.data.joinedAt
+            && (
+              request.resource.data.role == resource.data.role
+              || (
+                request.resource.data.role == 'workstation'
+                && isValidWorkstationInvite(groupId, request.resource.data.get('inviteCode', ''))
+              )
+            )
           );
         allow delete: if isOwner()
           || (isSignedIn() && request.auth.uid == memberUid)
           || (isGroupAdmin(groupId) && resource.data.role == 'visitor');
       }
 
-      // ─── Lab Results ───
+      // Lab Results
       match /lab_results/{resultId} {
         allow read: if isOwner()
           || isGroupAdmin(groupId)
           || isGroupDoctor(groupId)
+          || isGroupWorkstation(groupId)
           || (isMember(groupId) && groupNotLocked(groupId));
-        allow create, update: if isOwner() || isGroupAdmin(groupId);
-        allow delete: if isOwner() || isGroupAdmin(groupId);
+        allow create, update, delete: if isOwner() || isGroupAdmin(groupId);
 
-        // ─── Result Paper Photos ───
+        // Result Paper Photos
         match /attachments/{attachmentId} {
           allow read: if isOwner()
             || isGroupAdmin(groupId)
             || isGroupDoctor(groupId)
+            || isGroupWorkstation(groupId)
             || (isMember(groupId) && groupNotLocked(groupId));
           allow create, delete: if isOwner() || isGroupAdmin(groupId);
           allow update: if false;
         }
 
-        // ─── Patient-Visible Doctor Report Comments ───
+        // Patient-Visible Doctor Report Comments
         match /patient_comments/{commentId} {
           allow read: if isOwner()
             || isGroupAdmin(groupId)
             || isGroupDoctor(groupId)
+            || isGroupWorkstation(groupId)
             || (isMember(groupId) && groupNotLocked(groupId));
           allow create: if isDoctorOrOwner(groupId)
             && request.resource.data.authorUid == request.auth.uid;
@@ -201,7 +234,7 @@ service cloud.firestore {
           allow update: if false;
         }
 
-        // ─── STRICTLY PRIVATE Doctor-to-Doctor Notes (HIDDEN from patients & co-admins) ───
+        // STRICTLY PRIVATE Doctor-to-Doctor Notes (HIDDEN from patients & co-admins)
         match /doctor_notes/{noteId} {
           allow read, create: if isDoctorOrOwner(groupId);
           allow delete: if isOwner()
@@ -210,7 +243,7 @@ service cloud.firestore {
         }
       }
 
-      // ─── Owner-Only Audit Logs ───
+      // Owner-Only Audit Logs
       match /audit_logs/{logId} {
         allow read: if isOwner();
         allow create: if isOwner() || isGroupAdmin(groupId) || isGroupDoctor(groupId);

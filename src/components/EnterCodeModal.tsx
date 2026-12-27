@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Loader2, Shield, Stethoscope, Users, X } from 'lucide-react';
+import { Loader2, Monitor, Shield, Stethoscope, Users, X } from 'lucide-react';
 import { parseLabPassPayload } from '../lib/utils';
 import { getTranslations, type AppLang } from '../lib/i18n';
 import type { MemberRole } from '../types';
@@ -31,6 +31,7 @@ export function EnterCodeModal({
     const parsed = parseLabPassPayload(val);
     if (parsed.type === 'admin') setMode('admin');
     else if (parsed.type === 'doctor') setMode('doctor');
+    else if (parsed.type === 'workstation') setMode('workstation');
     else if (parsed.type === 'visitor') setMode('visitor');
   };
 
@@ -42,6 +43,8 @@ export function EnterCodeModal({
         ? 'admin'
         : parsed.type === 'doctor'
         ? 'doctor'
+        : parsed.type === 'workstation'
+        ? 'workstation'
         : parsed.type === 'visitor'
         ? 'visitor'
         : mode;
@@ -79,7 +82,7 @@ export function EnterCodeModal({
             <h2 className="text-lg font-semibold text-[#112426]">{t.enterCodeModalTitle}</h2>
             <p className="mt-0.5 text-xs text-[#526669]">
               {t.enterCodeModalSubPrefix}{' '}
-              <span dir="ltr" className="font-mono inline-block">V: / A: / D:</span>
+              <span dir="ltr" className="font-mono inline-block">V: / A: / D: / W:</span>
             </p>
           </div>
           <button
@@ -92,42 +95,54 @@ export function EnterCodeModal({
           </button>
         </div>
 
-        {/* Visitor vs Doctor vs Admin Invite toggle */}
-        <div className="mt-5 grid grid-cols-3 gap-1 p-1 bg-[#F4F7F7] rounded-xl">
+        {/* Visitor vs Doctor vs Admin vs Workstation toggle */}
+        <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-[#F4F7F7] rounded-xl">
           <button
             type="button"
             onClick={() => setMode('visitor')}
-            className={`min-h-[42px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`min-h-[40px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
               mode === 'visitor'
                 ? 'bg-white text-[#112426] shadow-xs'
                 : 'text-[#526669] hover:text-[#112426]'
             }`}
           >
-            <Users className="w-3.5 h-3.5" />
+            <Users className="w-3.5 h-3.5 shrink-0" />
             {t.visitorPassToggle}
           </button>
           <button
             type="button"
+            onClick={() => setMode('workstation')}
+            className={`min-h-[40px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
+              mode === 'workstation'
+                ? 'bg-white text-[#0B6A6C] shadow-xs'
+                : 'text-[#526669] hover:text-[#112426]'
+            }`}
+          >
+            <Monitor className="w-3.5 h-3.5 shrink-0" />
+            {t.isAr ? 'لابتوب' : 'Laptop'}
+          </button>
+          <button
+            type="button"
             onClick={() => setMode('doctor')}
-            className={`min-h-[42px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`min-h-[40px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
               mode === 'doctor'
                 ? 'bg-white text-[#0B6A6C] shadow-xs'
                 : 'text-[#526669] hover:text-[#112426]'
             }`}
           >
-            <Stethoscope className="w-3.5 h-3.5" />
+            <Stethoscope className="w-3.5 h-3.5 shrink-0" />
             {t.doctorInviteToggle}
           </button>
           <button
             type="button"
             onClick={() => setMode('admin')}
-            className={`min-h-[42px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+            className={`min-h-[40px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all whitespace-nowrap cursor-pointer ${
               mode === 'admin'
                 ? 'bg-white text-[#0B6A6C] shadow-xs'
                 : 'text-[#526669] hover:text-[#112426]'
             }`}
           >
-            <Shield className="w-3.5 h-3.5" />
+            <Shield className="w-3.5 h-3.5 shrink-0" />
             {t.adminInviteToggle}
           </button>
         </div>
@@ -139,6 +154,10 @@ export function EnterCodeModal({
                 ? t.codeLabelAdmin
                 : mode === 'doctor'
                 ? t.codeLabelDoctor
+                : mode === 'workstation'
+                ? t.isAr
+                  ? 'رمز ربط لابتوب المختبر'
+                  : 'Lab laptop workstation code'
                 : t.codeLabelVisitor}
             </label>
             <input
@@ -182,6 +201,10 @@ export function EnterCodeModal({
                 ? t.joinAsAdmin
                 : mode === 'doctor'
                 ? t.joinAsDoctor
+                : mode === 'workstation'
+                ? t.isAr
+                  ? 'ربط لابتوب المختبر'
+                  : 'Connect Lab Laptop'
                 : t.joinAsVisitor}
             </button>
           </div>

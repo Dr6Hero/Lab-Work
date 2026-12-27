@@ -47,6 +47,7 @@ import {
   type MemberRole,
   type Membership,
   type PatientType,
+  type WorkstationInviteDoc,
 } from '../types';
 import {
   db,
@@ -215,6 +216,19 @@ async function generateUniqueDoctorInviteCode(): Promise<string> {
     const candidate = generateCode(8);
     try {
       const existing = await getDoc(doc(db, 'doctor_invites', candidate));
+      if (!existing.exists()) return candidate;
+    } catch {
+      return candidate;
+    }
+  }
+  return generateCode(10);
+}
+
+async function generateUniqueWorkstationInviteCode(): Promise<string> {
+  for (let i = 0; i < 6; i++) {
+    const candidate = generateCode(8);
+    try {
+      const existing = await getDoc(doc(db, 'workstation_invites', candidate));
       if (!existing.exists()) return candidate;
     } catch {
       return candidate;
@@ -895,6 +909,193 @@ export async function joinGroupAsDoctor(
   return { groupId, groupName, role: 'doctor', joinCode: resolvedJoinCode, alreadyMember: false };
 }
 
+export async function createWorkstationInvite(
+  user: User,
+  group: LabGroup
+): Promise<string> {
+  if (!isVerifiedOwner(user)) {
+    throw new Error('Only the verified LabPass owner can create lab workstation invites.');
+  }
+  const inviteCode = await generateUniqueWorkstationInviteCode();
+  const path = `workstation_invites/${inviteCode}`;
+  try {
+    await setDoc(doc(db, 'workstation_invites', inviteCode), {
+      groupId: group.id,
+      groupName: group.name,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+  return inviteCode;
+}
+
+export async function revokeWorkstationInvite(inviteCode: string): Promise<void> {
+  const path = `workstation_invites/${inviteCode}`;
+  try {
+    await deleteDoc(doc(db, 'workstation_invites', inviteCode));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function joinGroupAsWorkstation(
+  user: User,
+  rawCode: string
+): Promise<JoinOutcome> {
+  const inviteCode = cleanCodeInput(rawCode);
+  if (!inviteCode) {
+    throw new Error('Please enter a valid lab workstation invite code.');
+  }
+
+  let inviteDoc: WorkstationInviteDoc | null = null;
+  try {
+    const snap = await getDocFromServer(doc(db, 'workstation_invites', inviteCode));
+    if (snap.exists()) inviteDoc = snap.data() as WorkstationInviteDoc;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error('Workstation invite code was not found or access was denied.');
+    }
+    handleFirestoreError(error, OperationType.GET, `workstation_invites/${inviteCode}`);
+  }
+  if (!inviteDoc?.groupId) {
+    throw new Error('No lab group matches that workstation invite code.');
+  }
+
+  const groupId = inviteDoc.groupId;
+  const groupName = inviteDoc.groupName || 'Lab Group';
+  const memberRef = doc(db, 'groups', groupId, 'members', user.uid);
+  const membershipRef = doc(db, 'users', user.uid, 'memberships', groupId);
+
+  let currentGroup: LabGroup | null = null;
+  try {
+    const gSnap = await getDocFromServer(doc(db, 'groups', groupId));
+    if (gSnap.exists()) currentGroup = { id: gSnap.id, ...(gSnap.data() as Omit<LabGroup, 'id'>) };
+  } catch {
+    // proceed with invite metadata
+  }
+
+  if (currentGroup && currentGroup.ownerId === user.uid) {
+    throw new Error('The group owner account cannot be converted to a lab workstation.');
+  }
+
+  const resolvedJoinCode = currentGroup?.joinCode || '';
+  let existingMember: GroupMember | null = null;
+  let membershipExists = false;
+  try {
+    const mSnap = await getDocFromServer(memberRef);
+    if (mSnap.exists()) existingMember = mSnap.data() as GroupMember;
+  } catch {
+    existingMember = null;
+  }
+  try {
+    const memSnap = await getDocFromServer(membershipRef);
+    membershipExists = memSnap.exists();
+  } catch {
+    membershipExists = false;
+  }
+
+  const displayName = (user.displayName || user.email?.split('@')[0] || 'Lab Workstation').slice(0, 120);
+  const batch = writeBatch(db);
+
+  if (existingMember?.role === 'workstation') {
+    if (membershipExists) {
+      batch.update(membershipRef, {
+        groupName,
+        role: 'workstation',
+        joinCode: resolvedJoinCode,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(membershipRef, {
+        userId: user.uid,
+        groupId,
+        groupName,
+        role: 'workstation',
+        joinCode: resolvedJoinCode,
+        joinedAt: existingMember.joinedAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return {
+      groupId,
+      groupName,
+      role: 'workstation',
+      joinCode: resolvedJoinCode,
+      alreadyMember: true,
+    };
+  }
+
+  if (existingMember) {
+    batch.update(memberRef, {
+      displayName,
+      role: 'workstation',
+      inviteCode,
+      updatedAt: serverTimestamp(),
+    });
+    const groupUpdate: Record<string, unknown> = {
+      updatedAt: serverTimestamp(),
+    };
+    if (existingMember.role === 'admin') {
+      groupUpdate.adminUids = arrayRemove(user.uid);
+      groupUpdate.adminCount = increment(-1);
+    } else if (existingMember.role === 'doctor') {
+      groupUpdate.doctorUids = arrayRemove(user.uid);
+      groupUpdate.doctorCount = increment(-1);
+    }
+    batch.update(doc(db, 'groups', groupId), groupUpdate);
+  } else {
+    batch.set(memberRef, {
+      userId: user.uid,
+      groupId,
+      displayName,
+      role: 'workstation',
+      inviteCode,
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'groups', groupId), {
+      memberCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (membershipExists) {
+    batch.update(membershipRef, {
+      groupName,
+      role: 'workstation',
+      joinCode: resolvedJoinCode,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(membershipRef, {
+      userId: user.uid,
+      groupId,
+      groupName,
+      role: 'workstation',
+      joinCode: resolvedJoinCode,
+      joinedAt: existingMember?.joinedAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `groups/${groupId}`);
+  }
+
+  return {
+    groupId,
+    groupName,
+    role: 'workstation',
+    joinCode: resolvedJoinCode,
+    alreadyMember: false,
+  };
+}
+
 export async function updateGroupSettings(
   user: User,
   groupId: string,
@@ -924,7 +1125,8 @@ export function subscribeGroupMembers(
 ): Unsubscribe {
   const path = `groups/${groupId}/members`;
   const q = query(collection(db, 'groups', groupId, 'members'), limit(150));
-  const roleRank = (r: MemberRole) => (r === 'admin' ? 0 : r === 'doctor' ? 1 : 2);
+  const roleRank = (r: MemberRole) =>
+    r === 'admin' ? 0 : r === 'doctor' ? 1 : r === 'workstation' ? 2 : 3;
   return onSnapshot(
     q,
     (snap) => {
@@ -1204,6 +1406,26 @@ export async function searchLabResultsByDateRange(
         return true;
       })
       .sort((a, b) => (b.testDate || '').localeCompare(a.testDate || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchRecentLabResults(
+  groupId: string,
+  maxCount = 80
+): Promise<LabResult[]> {
+  const path = `groups/${groupId}/lab_results`;
+  try {
+    const q = query(collection(db, 'groups', groupId, 'lab_results'), limit(Math.min(200, Math.max(10, maxCount))));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<LabResult, 'id'>) }))
+      .sort((a, b) => {
+        const dCmp = (b.testDate || '').localeCompare(a.testDate || '');
+        if (dCmp !== 0) return dCmp;
+        return getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt);
+      });
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }

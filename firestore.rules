@@ -41,6 +41,18 @@ service cloud.firestore {
         && groupDoc(groupId).data.get('allowDoctors', true) == true;
     }
 
+    function isGroupWorkstation(groupId) {
+      return isMember(groupId)
+        && memberDoc(groupId, request.auth.uid).data.role == 'workstation';
+    }
+
+    function isValidWorkstationInvite(groupId, inviteCode) {
+      return inviteCode is string
+        && inviteCode.size() >= 4
+        && exists(/databases/$(database)/documents/workstation_invites/$(inviteCode))
+        && get(/databases/$(database)/documents/workstation_invites/$(inviteCode)).data.groupId == groupId;
+    }
+
     function isDoctorOrOwner(groupId) {
       return isOwner() || isGroupDoctor(groupId);
     }
@@ -106,6 +118,12 @@ service cloud.firestore {
       allow create, delete: if isOwner();
     }
 
+    match /workstation_invites/{inviteCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, delete: if isOwner();
+    }
+
     // Targeted Announcements & Automatic Alerts
     match /announcements/{announcementId} {
       allow read: if isSignedIn();
@@ -153,14 +171,29 @@ service cloud.firestore {
           || (
             isSignedIn()
             && request.auth.uid == memberUid
-            && groupNotLocked(groupId)
+            && (
+              (
+                request.resource.data.get('role', 'visitor') == 'workstation'
+                && isValidWorkstationInvite(groupId, request.resource.data.get('inviteCode', ''))
+              )
+              || (
+                request.resource.data.get('role', 'visitor') != 'workstation'
+                && groupNotLocked(groupId)
+              )
+            )
           );
         allow update: if isOwner()
           || (
             isSignedIn()
             && request.auth.uid == memberUid
-            && request.resource.data.role == resource.data.role
             && request.resource.data.joinedAt == resource.data.joinedAt
+            && (
+              request.resource.data.role == resource.data.role
+              || (
+                request.resource.data.role == 'workstation'
+                && isValidWorkstationInvite(groupId, request.resource.data.get('inviteCode', ''))
+              )
+            )
           );
         allow delete: if isOwner()
           || (isSignedIn() && request.auth.uid == memberUid)
@@ -172,6 +205,7 @@ service cloud.firestore {
         allow read: if isOwner()
           || isGroupAdmin(groupId)
           || isGroupDoctor(groupId)
+          || isGroupWorkstation(groupId)
           || (isMember(groupId) && groupNotLocked(groupId));
         allow create, update, delete: if isOwner() || isGroupAdmin(groupId);
 
@@ -180,6 +214,7 @@ service cloud.firestore {
           allow read: if isOwner()
             || isGroupAdmin(groupId)
             || isGroupDoctor(groupId)
+            || isGroupWorkstation(groupId)
             || (isMember(groupId) && groupNotLocked(groupId));
           allow create, delete: if isOwner() || isGroupAdmin(groupId);
           allow update: if false;
@@ -190,6 +225,7 @@ service cloud.firestore {
           allow read: if isOwner()
             || isGroupAdmin(groupId)
             || isGroupDoctor(groupId)
+            || isGroupWorkstation(groupId)
             || (isMember(groupId) && groupNotLocked(groupId));
           allow create: if isDoctorOrOwner(groupId)
             && request.resource.data.authorUid == request.auth.uid;

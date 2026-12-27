@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Loader2, Mail, QrCode, Search, ShieldCheck, Stethoscope } from 'lucide-react';
+import { Loader2, Mail, Monitor, QrCode, Search, ShieldCheck, Stethoscope } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstall';
 import { WebsiteQrCard } from './WebsiteQrCard';
 
@@ -11,7 +11,7 @@ interface AuthScreenProps {
 }
 
 export function AuthScreen({ loading, error, onSignIn, onEmailSignIn }: AuthScreenProps) {
-  const [authTab, setAuthTab] = useState<'google' | 'doctor'>('google');
+  const [authTab, setAuthTab] = useState<'google' | 'doctor' | 'workstation'>('google');
   const [doctorMode, setDoctorMode] = useState<'login' | 'signup'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -63,14 +63,14 @@ export function AuthScreen({ loading, error, onSignIn, onEmailSignIn }: AuthScre
             </p>
 
             {/* Sign-in method toggle */}
-            <div className="mt-7 inline-grid grid-cols-2 gap-1 p-1 bg-white border border-[#DDE5E5] rounded-xl w-full sm:w-auto">
+            <div className="mt-7 inline-grid grid-cols-3 gap-1 p-1 bg-white border border-[#DDE5E5] rounded-xl w-full sm:w-auto">
               <button
                 type="button"
                 onClick={() => {
                   setAuthTab('google');
                   setLocalError(null);
                 }}
-                className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                className={`min-h-[40px] px-3 sm:px-4 rounded-lg text-xs font-semibold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   authTab === 'google'
                     ? 'bg-[#E8F3F3] text-[#0B6A6C]'
                     : 'text-[#526669] hover:text-[#112426]'
@@ -84,14 +84,29 @@ export function AuthScreen({ loading, error, onSignIn, onEmailSignIn }: AuthScre
                   setAuthTab('doctor');
                   setLocalError(null);
                 }}
-                className={`min-h-[40px] px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                className={`min-h-[40px] px-3 sm:px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                   authTab === 'doctor'
                     ? 'bg-[#E8F3F3] text-[#0B6A6C]'
                     : 'text-[#526669] hover:text-[#112426]'
                 }`}
               >
-                <Stethoscope className="w-3.5 h-3.5" />
-                Doctor Password
+                <Stethoscope className="w-3.5 h-3.5 shrink-0" />
+                Doctor
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthTab('workstation');
+                  setLocalError(null);
+                }}
+                className={`min-h-[40px] px-3 sm:px-4 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                  authTab === 'workstation'
+                    ? 'bg-[#E8F3F3] text-[#0B6A6C]'
+                    : 'text-[#526669] hover:text-[#112426]'
+                }`}
+              >
+                <Monitor className="w-3.5 h-3.5 shrink-0" />
+                Lab Laptop
               </button>
             </div>
 
@@ -140,8 +155,18 @@ export function AuthScreen({ loading, error, onSignIn, onEmailSignIn }: AuthScre
               >
                 <div className="flex items-center justify-between gap-2">
                   <p className="text-xs font-bold text-[#112426] flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-[#0B6A6C]" />
-                    {doctorMode === 'login' ? 'Doctor Sign In' : 'Create Doctor Account'}
+                    {authTab === 'workstation' ? (
+                      <Monitor className="w-3.5 h-3.5 text-[#0B6A6C]" />
+                    ) : (
+                      <Mail className="w-3.5 h-3.5 text-[#0B6A6C]" />
+                    )}
+                    {authTab === 'workstation'
+                      ? doctorMode === 'login'
+                        ? 'Lab Laptop Sign In'
+                        : 'Set Up Lab Laptop Account'
+                      : doctorMode === 'login'
+                        ? 'Doctor Sign In'
+                        : 'Create Doctor Account'}
                   </p>
                   <button
                     type="button"
@@ -149,9 +174,15 @@ export function AuthScreen({ loading, error, onSignIn, onEmailSignIn }: AuthScre
                       setDoctorMode((m) => (m === 'login' ? 'signup' : 'login'));
                       setLocalError(null);
                     }}
-                    className="text-xs font-semibold text-[#0B6A6C] hover:underline cursor-pointer"
+                    className="text-xs font-semibold text-[#0B6A6C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    {doctorMode === 'login' ? 'New doctor?' : 'Have an account?'}
+                    {authTab === 'workstation'
+                      ? doctorMode === 'login'
+                        ? 'First-time setup?'
+                        : 'Already set up?'
+                      : doctorMode === 'login'
+                        ? 'New doctor?'
+                        : 'Have an account?'}
                   </button>
                 </div>
                 <input
@@ -159,7 +190,11 @@ export function AuthScreen({ loading, error, onSignIn, onEmailSignIn }: AuthScre
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Doctor email address"
+                  placeholder={
+                    authTab === 'workstation'
+                      ? 'Dedicated lab laptop email'
+                      : 'Doctor email address'
+                  }
                   autoComplete="email"
                   className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C]"
                 />
@@ -179,10 +214,18 @@ export function AuthScreen({ loading, error, onSignIn, onEmailSignIn }: AuthScre
                   className="w-full min-h-[46px] rounded-xl bg-[#0B6A6C] text-white text-sm font-semibold hover:bg-[#085456] disabled:opacity-60 inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {submittingEmail && <Loader2 className="w-4 h-4 animate-spin" />}
-                  {doctorMode === 'login' ? 'Sign In with Password' : 'Register Doctor Account'}
+                  {authTab === 'workstation'
+                    ? doctorMode === 'login'
+                      ? 'Open Lab Workstation'
+                      : 'Create Laptop Account'
+                    : doctorMode === 'login'
+                      ? 'Sign In with Password'
+                      : 'Register Doctor Account'}
                 </button>
                 <p className="text-[11px] text-[#6E8285] leading-relaxed">
-                  Secured by Firebase Authentication. After signing in, scan your Doctor QR pass to join allowed lab sections.
+                  {authTab === 'workstation'
+                    ? 'Use a dedicated email and password owned by the lab (no employee phone needed). After signing in, enter your Workstation code (LABPASS:W:...) once per lab group for fast read-only search and printing.'
+                    : 'Secured by Firebase Authentication. After signing in, scan your Doctor QR pass to join allowed lab sections.'}
                 </p>
               </form>
             )}

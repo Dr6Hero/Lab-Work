@@ -7,6 +7,7 @@ import {
   Loader2,
   LogOut,
   MessageSquare,
+  Monitor,
   Plus,
   QrCode,
   Search,
@@ -370,6 +371,7 @@ export function GroupsHub({
               {memberships.map((m) => {
                 const isAdmin = m.role === 'admin';
                 const isDoctor = m.role === 'doctor';
+                const isWorkstation = m.role === 'workstation';
                 return (
                   <button
                     key={m.groupId}
@@ -383,6 +385,8 @@ export function GroupsHub({
                           ? 'bg-[#0B6A6C] text-white'
                           : isDoctor
                           ? 'bg-white border-2 border-[#0B6A6C] text-[#0B6A6C]'
+                          : isWorkstation
+                          ? 'bg-[#112426] text-white'
                           : 'bg-[#E8F3F3] text-[#0B6A6C]'
                       }`}
                     >
@@ -390,6 +394,8 @@ export function GroupsHub({
                         <Shield className="w-5 h-5" />
                       ) : isDoctor ? (
                         <Stethoscope className="w-5 h-5" />
+                      ) : isWorkstation ? (
+                        <Monitor className="w-5 h-5" />
                       ) : (
                         <Users className="w-5 h-5" />
                       )}
@@ -400,7 +406,7 @@ export function GroupsHub({
                         {m.groupName}
                       </p>
                       <p className="mt-0.5 text-xs text-[#526669] flex items-center gap-1.5 flex-wrap">
-                        <span className={isAdmin || isDoctor ? 'text-[#0B6A6C] font-semibold' : ''}>
+                        <span className={isAdmin || isDoctor || isWorkstation ? 'text-[#0B6A6C] font-semibold' : ''}>
                           {translateRole(m.role, effectiveLang)}
                         </span>
                         <span aria-hidden="true">·</span>

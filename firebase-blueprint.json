@@ -21,7 +21,7 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "groupName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "role": { "type": "string", "enum": ["admin", "visitor"] },
+        "role": { "type": "string", "enum": ["admin", "visitor", "doctor", "workstation"] },
         "joinCode": { "type": "string", "minLength": 4, "maxLength": 32 },
         "joinedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -43,6 +43,18 @@
     "AdminInvite": {
       "title": "AdminInvite",
       "description": "Admin invite code lookup document (get only, non-listable).",
+      "type": "object",
+      "properties": {
+        "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "groupName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["groupId", "groupName", "createdBy", "createdAt"]
+    },
+    "WorkstationInvite": {
+      "title": "WorkstationInvite",
+      "description": "Read-only lab laptop workstation invite code lookup document (get only, non-listable).",
       "type": "object",
       "properties": {
         "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -77,7 +89,7 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "groupId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "role": { "type": "string", "enum": ["admin", "visitor"] },
+        "role": { "type": "string", "enum": ["admin", "visitor", "doctor", "workstation"] },
         "joinCode": { "type": "string", "maxLength": 32 },
         "inviteCode": { "type": "string", "maxLength": 32 },
         "joinedAt": { "type": "string", "format": "date-time" },
@@ -156,6 +168,10 @@
     "/admin_invites/{inviteCode}": {
       "schema": { "$ref": "#/entities/AdminInvite" },
       "description": "Direct lookup admin invite codes (get only, non-listable)."
+    },
+    "/workstation_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/WorkstationInvite" },
+      "description": "Direct lookup read-only lab laptop workstation invite codes (get only, non-listable)."
     },
     "/groups/{groupId}": {
       "schema": { "$ref": "#/entities/Group" },

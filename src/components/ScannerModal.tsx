@@ -56,6 +56,8 @@ export function ScannerModal({
         ? 'admin'
         : parsed.type === 'doctor'
         ? 'doctor'
+        : parsed.type === 'workstation'
+        ? 'workstation'
         : parsed.type === 'visitor'
         ? 'visitor'
         : fallbackMode;

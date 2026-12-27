@@ -34,6 +34,7 @@ import {
   joinGroupAsAdmin,
   joinGroupAsDoctor,
   joinGroupAsVisitor,
+  joinGroupAsWorkstation,
   subscribeAnnouncements,
   subscribeMemberships,
   upsertUserProfile,
@@ -47,6 +48,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthScreen } from './components/AuthScreen';
 import { GroupsHub } from './components/GroupsHub';
 import { PatientSearchHub } from './components/PatientSearchHub';
+import { WorkstationHub } from './components/WorkstationHub';
 import { GroupWorkspace } from './components/GroupWorkspace';
 import { ScannerModal } from './components/ScannerModal';
 import { EnterCodeModal } from './components/EnterCodeModal';
@@ -406,10 +408,10 @@ function LabPassApp() {
         );
       }
       if (code === 'auth/invalid-credential' || code === 'auth/wrong-password' || code === 'auth/user-not-found') {
-        throw new Error('Incorrect email or password. Please try again or create a new doctor account.');
+        throw new Error('Incorrect email or password. Please try again or set up the account first.');
       }
       if (code === 'auth/email-already-in-use') {
-        throw new Error('An account already exists with this email. Switch to Doctor Sign In instead.');
+        throw new Error('An account already exists with this email. Switch to Sign In instead.');
       }
       throw new Error(extractFriendlyErrorMessage(err, 'Email sign-in failed.'));
     }
@@ -428,10 +430,11 @@ function LabPassApp() {
 
   const hasAdminMembership = memberships.some((m) => m.role === 'admin');
   const hasDoctorMembership = memberships.some((m) => m.role === 'doctor');
+  const hasWorkstationMembership = memberships.some((m) => m.role === 'workstation');
   const canToggleLangOnHub = Boolean(user) && !isOwner && !hasAdminMembership && !hasDoctorMembership;
   const hubLang: AppLang = canToggleLangOnHub ? visitorLang : 'en';
   const effectiveGlobalLang: AppLang = activeGroup
-    ? activeGroupRole === 'visitor' && !isOwner
+    ? (activeGroupRole === 'visitor' || activeGroupRole === 'workstation') && !isOwner
       ? visitorLang
       : 'en'
     : hubLang;
@@ -445,16 +448,24 @@ function LabPassApp() {
           ? await joinGroupAsAdmin(user, code)
           : mode === 'doctor'
           ? await joinGroupAsDoctor(user, code)
+          : mode === 'workstation'
+          ? await joinGroupAsWorkstation(user, code)
           : await joinGroupAsVisitor(user, code);
 
       setShowScanner(false);
       setManualModal({ open: false, code: '', mode: 'visitor' });
-      setActiveGroupRole(outcome.role);
-      setActiveGroup({
-        groupId: outcome.groupId,
-        role: outcome.role,
-        groupName: outcome.groupName,
-      });
+      if (outcome.role === 'workstation') {
+        setActiveGroup(null);
+        setActiveGroupRole('workstation');
+        setShowGroupsForVisitor(false);
+      } else {
+        setActiveGroupRole(outcome.role);
+        setActiveGroup({
+          groupId: outcome.groupId,
+          role: outcome.role,
+          groupName: outcome.groupName,
+        });
+      }
       const langForJoin: AppLang =
         outcome.role === 'admin' || outcome.role === 'doctor' || isOwner
           ? 'en'
@@ -544,6 +555,18 @@ function LabPassApp() {
             )
           }
           onGroupDeleted={(name) => showToast(`Permanently deleted ${name}`)}
+        />
+      ) : !isOwner && !hasAdminMembership && !hasDoctorMembership && hasWorkstationMembership ? (
+        <WorkstationHub
+          user={user}
+          memberships={memberships}
+          loadingMemberships={loadingMemberships}
+          lang={hubLang}
+          onToggleLanguage={handleToggleVisitorLanguage}
+          onOpenConnectGroup={() =>
+            setManualModal({ open: true, code: '', mode: 'workstation' })
+          }
+          onSignOut={() => void handleSignOut()}
         />
       ) : !isOwner && !hasAdminMembership && !hasDoctorMembership && !showGroupsForVisitor ? (
         <PatientSearchHub

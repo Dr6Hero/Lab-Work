@@ -29,6 +29,8 @@ import { PhotoViewerModal } from './PhotoViewerModal';
 
 interface LabResultFormModalProps {
   existing?: LabResult | null;
+  existingResults?: LabResult[];
+  prefillPatient?: { fileNumber: string; patientName: string } | null;
   onClose: () => void;
   onSave: (input: LabResultInput, newPapers: CompressedPhotoResult[]) => Promise<void>;
 }
@@ -55,11 +57,18 @@ const FLAG_OPTIONS = ['', 'NORMAL', 'HIGH', 'LOW', 'CRITICAL'];
 
 export function LabResultFormModal({
   existing,
+  existingResults = [],
+  prefillPatient = null,
   onClose,
   onSave,
 }: LabResultFormModalProps) {
-  const [fileNumber, setFileNumber] = useState(existing?.fileNumber || '');
-  const [patientName, setPatientName] = useState(existing?.patientName || '');
+  const isNewVisit = !existing && Boolean(prefillPatient);
+  const [fileNumber, setFileNumber] = useState(
+    existing?.fileNumber || prefillPatient?.fileNumber || ''
+  );
+  const [patientName, setPatientName] = useState(
+    existing?.patientName || prefillPatient?.patientName || ''
+  );
   const [testName, setTestName] = useState(existing?.testName || '');
   const [category, setCategory] = useState(existing?.category || 'Hematology');
   const [status, setStatus] = useState<LabResultStatus>(existing?.status || 'NORMAL');
@@ -121,18 +130,49 @@ export function LabResultFormModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fileNumber.trim() || !patientName.trim() || !testName.trim()) {
+    const cleanFile = fileNumber.trim();
+    const cleanName = patientName.trim();
+    const cleanTest = testName.trim();
+    if (!cleanFile || !cleanName || !cleanTest) {
       setError('File number, patient name, and test name are required.');
       return;
     }
+
+    // Prevent mismatched duplicate file numbers or patient names within the group
+    const fileLower = cleanFile.toLowerCase();
+    const nameLower = cleanName.toLowerCase();
+    const others = existingResults.filter((r) => r.id !== existing?.id);
+    const sameFileConflict = others.find(
+      (r) =>
+        (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) === fileLower &&
+        (r.patientNameLower || r.patientName.trim().toLowerCase()) !== nameLower
+    );
+    if (sameFileConflict) {
+      setError(
+        `File number "${cleanFile}" already belongs to "${sameFileConflict.patientName}". Open that patient and click "Add New Visit" to keep records linked without duplicates.`
+      );
+      return;
+    }
+    const sameNameConflict = others.find(
+      (r) =>
+        (r.patientNameLower || r.patientName.trim().toLowerCase()) === nameLower &&
+        (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) !== fileLower
+    );
+    if (sameNameConflict) {
+      setError(
+        `Patient "${cleanName}" is already registered under file number "${sameNameConflict.fileNumber}". Use that same file number or click "Add New Visit" on their existing record.`
+      );
+      return;
+    }
+
     setSaving(true);
     setError(null);
     try {
       await onSave(
         {
-          fileNumber,
-          patientName,
-          testName,
+          fileNumber: cleanFile,
+          patientName: cleanName,
+          testName: cleanTest,
           category,
           status,
           summary,
@@ -161,10 +201,12 @@ export function LabResultFormModal({
         <div className="px-5 py-4 border-b border-[#E9EFEF] flex items-center justify-between gap-3 shrink-0">
           <div>
             <h2 className="text-lg font-semibold text-[#112426]">
-              {existing ? 'Edit lab result' : 'Add lab result'}
+              {existing ? 'Edit lab result' : isNewVisit ? 'Add new visit' : 'Add lab result'}
             </h2>
             <p className="text-xs text-[#526669]">
-              Automatically indexed for patient name and file number search.
+              {isNewVisit
+                ? `Adding a follow-up visit to ${prefillPatient?.patientName} (${prefillPatient?.fileNumber}).`
+                : 'Unique file numbers and names prevent duplicate patient files.'}
             </p>
           </div>
           <button
@@ -192,11 +234,14 @@ export function LabResultFormModal({
                 id="res-file"
                 type="text"
                 required
+                readOnly={isNewVisit}
                 maxLength={64}
                 value={fileNumber}
                 onChange={(e) => setFileNumber(e.target.value)}
                 placeholder="e.g., LP-40291"
-                className="w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] font-mono text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C]"
+                className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] font-mono text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
+                  isNewVisit ? 'bg-[#F4F7F7] text-[#526669]' : ''
+                }`}
               />
             </div>
 
@@ -222,11 +267,14 @@ export function LabResultFormModal({
               id="res-patient"
               type="text"
               required
+              readOnly={isNewVisit}
               maxLength={120}
               value={patientName}
               onChange={(e) => setPatientName(e.target.value)}
               placeholder="e.g., Nadia Haddad"
-              className="w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C]"
+              className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
+                isNewVisit ? 'bg-[#F4F7F7] text-[#526669]' : ''
+              }`}
             />
           </div>
 

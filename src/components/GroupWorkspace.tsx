@@ -4,27 +4,35 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardList,
+  History,
   Image as ImageIcon,
   Loader2,
   Lock,
+  MessageSquare,
   MoreVertical,
   Plus,
   QrCode,
   Search,
   ShieldOff,
+  Stethoscope,
   Trash2,
   Unlock,
+  UserCircle2,
   Users,
 } from 'lucide-react';
-import type {
-  LabGroup,
-  LabResult,
-  LabResultInput,
-  LabResultStatus,
-  MemberRole,
+import {
+  DEFAULT_MAX_ADMINS,
+  type LabGroup,
+  type LabResult,
+  type LabResultInput,
+  type LabResultStatus,
+  type MemberRole,
+  type PatientGroup,
+  type PublicProfile,
 } from '../types';
 import {
   addAttachment,
+  createCriticalResultAlert,
   createLabResult,
   deleteLabGroupPermanently,
   deleteMembershipBookmark,
@@ -35,8 +43,14 @@ import {
   toggleGroupLock,
   updateLabResult,
 } from '../services/labpassService';
+import { logAuditEvent } from '../services/collabService';
 import { extractFriendlyErrorMessage, isPermissionDeniedError } from '../lib/firebase';
-import { formatTestDate, isVerifiedOwner, type CompressedPhotoResult } from '../lib/utils';
+import {
+  formatTestDate,
+  isVerifiedOwner,
+  sortResultsNewestFirst,
+  type CompressedPhotoResult,
+} from '../lib/utils';
 import { getTranslations, type AppLang } from '../lib/i18n';
 import { StatusInline } from './StatusIndicator';
 import { SearchResultsTab } from './SearchResultsTab';
@@ -44,6 +58,7 @@ import { BarcodePassTab } from './BarcodePassTab';
 import { TeamTab } from './TeamTab';
 import { LabResultFormModal } from './LabResultFormModal';
 import { LabResultDetailSheet } from './LabResultDetailSheet';
+import { PrintableReportModal } from './PrintableReportModal';
 import { NotificationBellButton } from './NotificationBellButton';
 import { LanguageToggleButton } from './LanguageToggleButton';
 
@@ -58,9 +73,14 @@ interface GroupWorkspaceProps {
   initialGroupName: string;
   unreadAnnouncements: number;
   visitorLang: AppLang;
+  currentProfile?: PublicProfile | null;
   onToggleLanguage: () => void;
   onEffectiveRoleChange?: (role: MemberRole) => void;
   onOpenAnnouncements: () => void;
+  onOpenGroupAnnouncements?: (groupId: string, groupName: string) => void;
+  onOpenChangeRequests?: (groupId: string, groupName: string) => void;
+  onOpenOwnerAuditLog?: (groupId: string, groupName: string) => void;
+  onOpenProfileEditor?: (role: 'owner' | 'admin' | 'doctor') => void;
   onBack: () => void;
   onRemovedFromList?: (groupName: string) => void;
   onGroupDeleted?: (groupName: string) => void;
@@ -73,9 +93,14 @@ export function GroupWorkspace({
   initialGroupName,
   unreadAnnouncements,
   visitorLang,
+  currentProfile = null,
   onToggleLanguage,
   onEffectiveRoleChange,
   onOpenAnnouncements,
+  onOpenGroupAnnouncements,
+  onOpenChangeRequests,
+  onOpenOwnerAuditLog,
+  onOpenProfileEditor,
   onBack,
   onRemovedFromList,
   onGroupDeleted,
@@ -117,7 +142,12 @@ export function GroupWorkspace({
   // Modals
   const [showForm, setShowForm] = useState(false);
   const [editingResult, setEditingResult] = useState<LabResult | null>(null);
+  const [prefillPatient, setPrefillPatient] = useState<{
+    fileNumber: string;
+    patientName: string;
+  } | null>(null);
   const [selectedResult, setSelectedResult] = useState<LabResult | null>(null);
+  const [printingPatient, setPrintingPatient] = useState<PatientGroup | null>(null);
 
   // Subscribe to group doc
   useEffect(() => {
@@ -158,6 +188,10 @@ export function GroupWorkspace({
         setRole(member.role);
         if (member.role === 'visitor' && (tab === 'results' || tab === 'team')) {
           setTab('search');
+        } else if (member.role === 'doctor' && (tab === 'results' || tab === 'team')) {
+          setTab('search');
+        } else if (member.role === 'admin' && !isExclusiveOwner && tab === 'team') {
+          setTab('results');
         }
       },
       (err) => {
@@ -232,7 +266,16 @@ export function GroupWorkspace({
     setTogglingLock(true);
     setLockError(null);
     try {
-      await toggleGroupLock(user, group.id, !group.isLocked);
+      const nextLocked = !group.isLocked;
+      await toggleGroupLock(user, group.id, nextLocked);
+      await logAuditEvent(
+        user,
+        group.id,
+        group.name,
+        'owner',
+        nextLocked ? 'GROUP_LOCKED' : 'GROUP_UNLOCKED',
+        `${nextLocked ? 'Locked' : 'Unlocked'} visitor access for ${group.name}.`
+      );
       setShowLockConfirm(false);
     } catch (err) {
       setLockError(extractFriendlyErrorMessage(err, 'Could not update group lock state.'));
@@ -262,9 +305,12 @@ export function GroupWorkspace({
   };
 
   const isAdmin = role === 'admin';
-  const effectiveLang: AppLang = !isAdmin && !isExclusiveOwner ? visitorLang : 'en';
+  const isDoctor = role === 'doctor';
+  const effectiveLang: AppLang = !isAdmin && !isDoctor && !isExclusiveOwner ? visitorLang : 'en';
   const t = getTranslations(effectiveLang);
   const isLocked = Boolean(group?.isLocked);
+  const maxAdmins = group?.maxAdmins || DEFAULT_MAX_ADMINS;
+  const doctorBlocked = isDoctor && group?.allowDoctors === false && !isExclusiveOwner;
 
   const stats = useMemo(() => {
     const counts = {
@@ -283,9 +329,18 @@ export function GroupWorkspace({
   }, [results]);
 
   const filteredResults = useMemo(() => {
-    if (statusFilter === 'ALL') return results;
-    return results.filter((r) => r.status === statusFilter);
+    const base = statusFilter === 'ALL' ? results : results.filter((r) => r.status === statusFilter);
+    return sortResultsNewestFirst(base);
   }, [results, statusFilter]);
+
+  const selectedPatientHistory = useMemo(() => {
+    if (!selectedResult || results.length === 0) return undefined;
+    const key = (selectedResult.fileNumberLower || selectedResult.fileNumber.trim().toLowerCase());
+    const matches = results.filter(
+      (r) => (r.fileNumberLower || r.fileNumber.trim().toLowerCase()) === key
+    );
+    return matches.length > 0 ? sortResultsNewestFirst(matches) : undefined;
+  }, [selectedResult, results]);
 
   const handleSaveResult = async (
     input: LabResultInput,
@@ -293,13 +348,32 @@ export function GroupWorkspace({
   ) => {
     let targetResultId: string;
     let currentAttachmentCount = 0;
+    const groupDisplayName = group?.name || initialGroupName;
 
     if (editingResult) {
       await updateLabResult(groupId, editingResult.id, input);
       targetResultId = editingResult.id;
       currentAttachmentCount = editingResult.attachmentCount || 0;
+      void logAuditEvent(
+        user,
+        groupId,
+        groupDisplayName,
+        isExclusiveOwner ? 'owner' : 'admin',
+        'RESULT_UPDATED',
+        `Updated result for ${input.patientName} (${input.fileNumber}) — ${input.testName}.`,
+        targetResultId
+      );
     } else {
       targetResultId = await createLabResult(user, groupId, input);
+      void logAuditEvent(
+        user,
+        groupId,
+        groupDisplayName,
+        isExclusiveOwner ? 'owner' : 'admin',
+        'RESULT_CREATED',
+        `Added result for ${input.patientName} (${input.fileNumber}) — ${input.testName}.`,
+        targetResultId
+      );
     }
 
     for (const paper of newPapers) {
@@ -310,20 +384,52 @@ export function GroupWorkspace({
       currentAttachmentCount += 1;
     }
 
+    if (input.status === 'CRITICAL') {
+      void createCriticalResultAlert(
+        user,
+        groupId,
+        groupDisplayName,
+        targetResultId,
+        input.patientName,
+        input.fileNumber,
+        input.testName
+      );
+    }
+
     setEditingResult(null);
+    setPrefillPatient(null);
   };
 
-  const tabs: { id: AdminTab | VisitorTab; label: string; Icon: typeof ClipboardList }[] = isAdmin
-    ? [
-        { id: 'results', label: 'Results', Icon: ClipboardList },
-        { id: 'search', label: 'Search', Icon: Search },
-        { id: 'barcode', label: 'Barcode', Icon: QrCode },
-        { id: 'team', label: 'Team', Icon: Users },
-      ]
-    : [
-        { id: 'search', label: t.tabSearch, Icon: Search },
-        { id: 'barcode', label: t.tabLabPass, Icon: QrCode },
-      ];
+  const handleAddVisit = (fileNumber: string, patientName: string) => {
+    setSelectedResult(null);
+    setEditingResult(null);
+    setPrefillPatient({ fileNumber, patientName });
+    setShowForm(true);
+  };
+
+  const tabs: { id: AdminTab | VisitorTab; label: string; Icon: typeof ClipboardList }[] =
+    isAdmin && isExclusiveOwner
+      ? [
+          { id: 'results', label: 'Results', Icon: ClipboardList },
+          { id: 'search', label: 'Search', Icon: Search },
+          { id: 'barcode', label: 'Barcode', Icon: QrCode },
+          { id: 'team', label: 'Team', Icon: Users },
+        ]
+      : isAdmin
+      ? [
+          { id: 'results', label: 'Results', Icon: ClipboardList },
+          { id: 'search', label: 'Search', Icon: Search },
+          { id: 'barcode', label: 'Barcode', Icon: QrCode },
+        ]
+      : isDoctor
+      ? [
+          { id: 'search', label: 'Patients', Icon: Search },
+          { id: 'barcode', label: 'Lab Pass', Icon: QrCode },
+        ]
+      : [
+          { id: 'search', label: t.tabSearch, Icon: Search },
+          { id: 'barcode', label: t.tabLabPass, Icon: QrCode },
+        ];
 
   return (
     <div
@@ -357,19 +463,50 @@ export function GroupWorkspace({
               </div>
               <p className="text-[11px] text-[#526669] truncate">
                 {isAdmin
-                  ? `Admin · ${group?.adminCount ?? 1}/5 slots`
+                  ? isExclusiveOwner
+                    ? `Owner · ${group?.adminCount ?? 1}/${maxAdmins} admins`
+                    : 'Co-Admin · Results only'
+                  : isDoctor
+                  ? 'Doctor access'
                   : t.visitorAccess}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {!isAdmin && !isExclusiveOwner && (
+            {!isAdmin && !isDoctor && !isExclusiveOwner && (
               <LanguageToggleButton lang={effectiveLang} onToggle={onToggleLanguage} />
+            )}
+            {(isDoctor || (isAdmin && !isExclusiveOwner)) && onOpenProfileEditor && !accessRemoved && (
+              <button
+                type="button"
+                onClick={() => onOpenProfileEditor(isDoctor ? 'doctor' : 'admin')}
+                aria-label="Edit profile"
+                title={currentProfile?.username ? `@${currentProfile.username}` : 'Profile'}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-[#526669] hover:text-[#0B6A6C] hover:bg-[#F4F7F7] transition-colors cursor-pointer"
+              >
+                <UserCircle2 className="w-5 h-5" />
+              </button>
+            )}
+            {isAdmin && !isExclusiveOwner && onOpenChangeRequests && !accessRemoved && (
+              <button
+                type="button"
+                onClick={() => onOpenChangeRequests(groupId, group?.name || initialGroupName)}
+                aria-label="Message owner"
+                title="Message Owner"
+                className="min-h-[40px] px-2.5 rounded-lg bg-[#F4F7F7] text-[#112426] hover:bg-[#E7EDED] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <MessageSquare className="w-3.5 h-3.5 text-[#0B6A6C]" />
+                <span className="hidden sm:inline">Owner</span>
+              </button>
             )}
             <NotificationBellButton
               unreadCount={unreadAnnouncements}
-              onClick={onOpenAnnouncements}
+              onClick={() =>
+                onOpenGroupAnnouncements
+                  ? onOpenGroupAnnouncements(groupId, group?.name || initialGroupName)
+                  : onOpenAnnouncements()
+              }
               lang={effectiveLang}
             />
             {isAdmin && !accessRemoved && tab === 'results' && (
@@ -377,6 +514,7 @@ export function GroupWorkspace({
                 type="button"
                 onClick={() => {
                   setEditingResult(null);
+                  setPrefillPatient(null);
                   setShowForm(true);
                 }}
                 className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -404,6 +542,19 @@ export function GroupWorkspace({
                       onClick={() => setShowOwnerMenu(false)}
                     />
                     <div className="absolute right-0 mt-1.5 w-56 bg-white border border-[#DDE5E5] rounded-xl shadow-lg py-1.5 z-50">
+                      {onOpenOwnerAuditLog && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowOwnerMenu(false);
+                            onOpenOwnerAuditLog(group.id, group.name);
+                          }}
+                          className="w-full px-3.5 py-2.5 text-left text-xs font-semibold text-[#112426] hover:bg-[#F4F7F7] flex items-center gap-2.5 cursor-pointer"
+                        >
+                          <History className="w-4 h-4 text-[#0B6A6C]" />
+                          Audit Log
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -688,13 +839,28 @@ export function GroupWorkspace({
             )}
 
             {tab === 'search' && (
-              <SearchResultsTab
-                groupId={group.id}
-                lang={effectiveLang}
-                isLocked={isLocked}
-                isAdmin={isAdmin}
-                onSelectResult={(r) => setSelectedResult(r)}
-              />
+              doctorBlocked ? (
+                <div className="max-w-lg mx-auto bg-white border border-[#DDE5E5] rounded-2xl p-8 text-center">
+                  <div className="w-12 h-12 rounded-2xl bg-[#F4F7F7] text-[#6E8285] flex items-center justify-center mx-auto mb-3">
+                    <Stethoscope className="w-6 h-6" />
+                  </div>
+                  <h3 className="text-base font-bold text-[#112426]">Doctor access paused</h3>
+                  <p className="mt-1.5 text-sm text-[#526669]">
+                    The owner has temporarily disabled doctor access for {group.name}.
+                  </p>
+                </div>
+              ) : (
+                <SearchResultsTab
+                  groupId={group.id}
+                  lang={effectiveLang}
+                  isLocked={isLocked}
+                  isAdmin={isAdmin}
+                  isDoctor={isDoctor}
+                  onSelectResult={(r) => setSelectedResult(r)}
+                  onAddVisit={isAdmin ? handleAddVisit : undefined}
+                  onPrintPatient={(pg) => setPrintingPatient(pg)}
+                />
+              )
             )}
 
             {tab === 'barcode' && (
@@ -707,7 +873,7 @@ export function GroupWorkspace({
               />
             )}
 
-            {tab === 'team' && isAdmin && (
+            {tab === 'team' && isAdmin && isExclusiveOwner && (
               <TeamTab
                 user={user}
                 group={group}
@@ -732,7 +898,7 @@ export function GroupWorkspace({
       >
         <div
           className={`grid h-16 items-center ${
-            tabs.length === 4 ? 'grid-cols-4' : 'grid-cols-2'
+            tabs.length === 4 ? 'grid-cols-4' : tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-2'
           }`}
         >
           {tabs.map((tabItem) => {
@@ -761,9 +927,12 @@ export function GroupWorkspace({
       {showForm && isAdmin && (
         <LabResultFormModal
           existing={editingResult}
+          existingResults={results}
+          prefillPatient={prefillPatient}
           onClose={() => {
             setShowForm(false);
             setEditingResult(null);
+            setPrefillPatient(null);
           }}
           onSave={handleSaveResult}
         />
@@ -774,16 +943,35 @@ export function GroupWorkspace({
         <LabResultDetailSheet
           user={user}
           groupId={groupId}
+          groupName={group?.name || initialGroupName}
           result={selectedResult}
           isAdmin={isAdmin}
+          role={role}
+          isExclusiveOwner={isExclusiveOwner}
+          userProfile={currentProfile}
+          patientHistory={selectedPatientHistory}
           lang={effectiveLang}
           onClose={() => setSelectedResult(null)}
           onEdit={(r) => {
             setSelectedResult(null);
+            setPrefillPatient(null);
             setEditingResult(r);
             setShowForm(true);
           }}
-          onDeleted={() => setSelectedResult(null)}
+          onAddVisit={isAdmin ? handleAddVisit : undefined}
+          onSelectVisit={(visit) => setSelectedResult(visit)}
+          onDeleted={() => {
+            void logAuditEvent(
+              user,
+              groupId,
+              group?.name || initialGroupName,
+              isExclusiveOwner ? 'owner' : 'admin',
+              'RESULT_DELETED',
+              `Deleted result for ${selectedResult.patientName} (${selectedResult.fileNumber}).`,
+              selectedResult.id
+            );
+            setSelectedResult(null);
+          }}
           onAttachmentCountChanged={(rid, nextCount) => {
             setSelectedResult((prev) =>
               prev && prev.id === rid ? { ...prev, attachmentCount: nextCount } : prev
@@ -794,6 +982,18 @@ export function GroupWorkspace({
               )
             );
           }}
+        />
+      )}
+
+      {/* Print patient timeline modal from SearchResultsTab */}
+      {printingPatient && (
+        <PrintableReportModal
+          groupName={group?.name || initialGroupName}
+          patientName={printingPatient.patientName}
+          fileNumber={printingPatient.fileNumber}
+          visits={printingPatient.visits}
+          lang={effectiveLang}
+          onClose={() => setPrintingPatient(null)}
         />
       )}
 

@@ -1,0 +1,221 @@
+rules_version = '2';
+
+// LabPass Recommended Firestore Security Rules
+// Database: ai-studio-android-a837bce8-9b9d-48a9-b6b7-ce3cd53cf30e
+// Project:  gen-lang-client-0522170440
+//
+// IMPORTANT: Review and paste these rules into Firebase Console ->
+// Firestore Database -> (ai-studio-android-a837bce8-9b9d-48a9-b6b7-ce3cd53cf30e) -> Rules -> Publish
+// Also enable Email/Password sign-in provider in Firebase Authentication for Doctor accounts.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'hopehayder0@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function groupDoc(groupId) {
+      return get(/databases/$(database)/documents/groups/$(groupId));
+    }
+
+    function memberDoc(groupId, uid) {
+      return get(/databases/$(database)/documents/groups/$(groupId)/members/$(uid));
+    }
+
+    function isMember(groupId) {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+    }
+
+    function isGroupAdmin(groupId) {
+      return isOwner()
+        || (isMember(groupId) && memberDoc(groupId, request.auth.uid).data.role == 'admin');
+    }
+
+    function isGroupDoctor(groupId) {
+      return isMember(groupId)
+        && memberDoc(groupId, request.auth.uid).data.role == 'doctor'
+        && groupDoc(groupId).data.get('allowDoctors', true) == true;
+    }
+
+    function isDoctorOrOwner(groupId) {
+      return isOwner() || isGroupDoctor(groupId);
+    }
+
+    function groupNotLocked(groupId) {
+      return groupDoc(groupId).data.get('isLocked', false) != true;
+    }
+
+    // ─── Private User Profiles ───
+    match /users/{userId} {
+      allow read, create, update: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if false;
+
+      match /memberships/{groupId} {
+        allow read, list: if isSignedIn() && request.auth.uid == userId;
+        allow create: if isSignedIn() && request.auth.uid == userId;
+        allow update: if isSignedIn()
+          && request.auth.uid == userId
+          && request.resource.data.joinedAt == resource.data.joinedAt;
+        allow delete: if isSignedIn() && (request.auth.uid == userId || isOwner());
+      }
+    }
+
+    // ─── Public Professional Profiles (STRICTLY NO EMAIL) ───
+    match /public_profiles/{userId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn()
+        && request.auth.uid == userId
+        && !('email' in request.resource.data)
+        && !('password' in request.resource.data);
+      allow delete: if isOwner();
+    }
+
+    // ─── Unique Username Reservations ───
+    match /usernames/{usernameLower} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.resource.data.userId == request.auth.uid;
+      allow update: if isSignedIn()
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn()
+        && (resource.data.userId == request.auth.uid || isOwner());
+    }
+
+    // ─── Invite / Join Code Lookups (get only, non-listable) ───
+    match /join_codes/{joinCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, update, delete: if isOwner();
+    }
+
+    match /admin_invites/{inviteCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, delete: if isOwner();
+    }
+
+    match /doctor_invites/{inviteCode} {
+      allow get: if isSignedIn();
+      allow list: if false;
+      allow create, delete: if isOwner();
+    }
+
+    // ─── Targeted Announcements & Alerts ───
+    match /announcements/{announcementId} {
+      allow read: if isSignedIn();
+      allow create: if isOwner()
+        || (isSignedIn() && request.resource.data.type in ['CRITICAL_RESULT', 'MENTION']);
+      allow delete: if isOwner();
+      allow update: if false;
+    }
+
+    // ─── Admin-to-Owner Change Requests ───
+    match /change_requests/{requestId} {
+      allow read: if isOwner()
+        || (isSignedIn() && resource.data.requesterUid == request.auth.uid);
+      allow create: if isSignedIn()
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.status == 'OPEN';
+      allow update: if isOwner();
+      allow delete: if isOwner();
+    }
+
+    // ─── Lab Groups ───
+    match /groups/{groupId} {
+      allow get: if isMember(groupId) || isOwner();
+      allow list: if false;
+      allow create: if isOwner()
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.adminCount >= 1
+        && (!('maxAdmins' in request.resource.data)
+          || (request.resource.data.maxAdmins >= 1 && request.resource.data.maxAdmins <= 50));
+      allow update: if isOwner()
+        || (
+          isSignedIn()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['memberCount', 'adminUids', 'adminCount', 'doctorUids', 'doctorCount', 'updatedAt'])
+        );
+      allow delete: if isOwner();
+
+      // ─── Members ───
+      match /members/{memberUid} {
+        allow get: if isOwner() || (isSignedIn() && request.auth.uid == memberUid) || isGroupAdmin(groupId) || isGroupDoctor(groupId);
+        allow list: if isOwner() || isGroupAdmin(groupId) || isGroupDoctor(groupId);
+        allow create: if isOwner()
+          || (
+            isSignedIn()
+            && request.auth.uid == memberUid
+            && groupNotLocked(groupId)
+          );
+        allow update: if isOwner()
+          || (
+            isSignedIn()
+            && request.auth.uid == memberUid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.joinedAt == resource.data.joinedAt
+          );
+        allow delete: if isOwner()
+          || (isSignedIn() && request.auth.uid == memberUid)
+          || (isGroupAdmin(groupId) && resource.data.role == 'visitor');
+      }
+
+      // ─── Lab Results ───
+      match /lab_results/{resultId} {
+        allow read: if isOwner()
+          || isGroupAdmin(groupId)
+          || isGroupDoctor(groupId)
+          || (isMember(groupId) && groupNotLocked(groupId));
+        allow create, update: if isOwner() || isGroupAdmin(groupId);
+        allow delete: if isOwner() || isGroupAdmin(groupId);
+
+        // ─── Result Paper Photos ───
+        match /attachments/{attachmentId} {
+          allow read: if isOwner()
+            || isGroupAdmin(groupId)
+            || isGroupDoctor(groupId)
+            || (isMember(groupId) && groupNotLocked(groupId));
+          allow create, delete: if isOwner() || isGroupAdmin(groupId);
+          allow update: if false;
+        }
+
+        // ─── Patient-Visible Doctor Report Comments ───
+        match /patient_comments/{commentId} {
+          allow read: if isOwner()
+            || isGroupAdmin(groupId)
+            || isGroupDoctor(groupId)
+            || (isMember(groupId) && groupNotLocked(groupId));
+          allow create: if isDoctorOrOwner(groupId)
+            && request.resource.data.authorUid == request.auth.uid;
+          allow delete: if isOwner()
+            || (isGroupDoctor(groupId) && resource.data.authorUid == request.auth.uid);
+          allow update: if false;
+        }
+
+        // ─── STRICTLY PRIVATE Doctor-to-Doctor Notes (HIDDEN from patients & co-admins) ───
+        match /doctor_notes/{noteId} {
+          allow read, create: if isDoctorOrOwner(groupId);
+          allow delete: if isOwner()
+            || (isGroupDoctor(groupId) && resource.data.authorUid == request.auth.uid);
+          allow update: if false;
+        }
+      }
+
+      // ─── Owner-Only Audit Logs ───
+      match /audit_logs/{logId} {
+        allow read: if isOwner();
+        allow create: if isOwner() || isGroupAdmin(groupId) || isGroupDoctor(groupId);
+        allow update, delete: if false;
+      }
+    }
+  }
+}

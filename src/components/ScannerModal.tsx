@@ -54,6 +54,8 @@ export function ScannerModal({
     const mode: MemberRole =
       parsed.type === 'admin'
         ? 'admin'
+        : parsed.type === 'doctor'
+        ? 'doctor'
         : parsed.type === 'visitor'
         ? 'visitor'
         : fallbackMode;

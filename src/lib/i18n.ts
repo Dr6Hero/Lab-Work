@@ -29,10 +29,12 @@ export function translateRole(role: MemberRole | 'owner', lang: AppLang): string
   if (lang === 'ar') {
     if (role === 'owner') return 'المالك';
     if (role === 'admin') return 'مشرف';
+    if (role === 'doctor') return 'طبيب';
     return 'زائر';
   }
   if (role === 'owner') return 'Owner';
   if (role === 'admin') return 'Admin';
+  if (role === 'doctor') return 'Doctor';
   return 'Visitor';
 }
 
@@ -358,5 +360,39 @@ export function getTranslations(lang: AppLang) {
     announcementsError: isAr
       ? 'تعذر تحميل الإعلانات حالياً.'
       : 'Unable to load announcements right now.',
+
+    // Patient timeline, doctor notes, profile & PDF
+    doctorRole: isAr ? 'طبيب' : 'Doctor',
+    doctorInviteToggle: isAr ? 'دعوة طبيب' : 'Doctor Pass',
+    codeLabelDoctor: isAr ? 'رمز انضمام الطبيب' : 'Doctor invite code',
+    joinAsDoctor: isAr ? 'انضمام كطبيب' : 'Join as Doctor',
+    visitsCount: (count: number) =>
+      isAr
+        ? count === 1
+          ? 'زيارة واحدة'
+          : count === 2
+            ? 'زيارتان'
+            : `${count} زيارات`
+        : `${count} ${count === 1 ? 'visit' : 'visits'}`,
+    latestVisit: isAr ? 'أحدث زيارة' : 'Latest visit',
+    visitHistory: isAr ? 'سجل الزيارات (الأحدث أولاً)' : 'Visit history (newest first)',
+    trendChartTitle: isAr ? 'مخطط تطور القيم' : 'Metric Trend Chart',
+    printReport: isAr ? 'طباعة / PDF' : 'Print / PDF',
+    doctorReportHeading: isAr ? 'تقرير وملاحظات الطبيب' : 'Doctor Report & Notes',
+    noDoctorNotesYet: isAr
+      ? 'لا توجد ملاحظات من الطبيب لهذا التقرير بعد.'
+      : 'No doctor report notes for this result yet.',
+    viewDoctorProfile: isAr ? 'عرض معلومات الطبيب' : 'View doctor profile',
+    doctorProfileTitle: isAr ? 'معلومات الطبيب' : 'Doctor Profile',
+    jobTitleLabel: isAr ? 'العنوان الوظيفي' : 'Job Title',
+    specialtyLabel: isAr ? 'الاختصاص' : 'Specialty',
+    graduationYearLabel: isAr ? 'سنة التخرج' : 'Graduation Year',
+    universityLabel: isAr ? 'الكلية / الجامعة' : 'College / University',
+    usernameLabel: isAr ? 'اسم المستخدم' : 'Username',
+    privacyNoteNoEmail: isAr
+      ? 'لا يتم عرض البريد الإلكتروني للحفاظ على الخصوصية.'
+      : 'Email address is kept private.',
+    criticalAlertBadge: isAr ? 'نتيجة حرجة' : 'Critical Alert',
+    mentionBadge: isAr ? 'إشارة إليك' : 'Mention',
   };
 }

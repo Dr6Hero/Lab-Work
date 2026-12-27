@@ -10,6 +10,7 @@ import {
   QrCode,
   Share2,
   Shield,
+  Stethoscope,
   Trash2,
   Unlock,
   UserMinus,
@@ -17,19 +18,29 @@ import {
   X,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
-import { MAX_ADMINS, type GroupMember, type LabGroup } from '../types';
+import {
+  DEFAULT_MAX_ADMINS,
+  MAX_ALLOWED_ADMINS,
+  type GroupMember,
+  type LabGroup,
+} from '../types';
 import {
   createAdminInvite,
+  createDoctorInvite,
   demoteAdminToVisitor,
   promoteMemberToAdmin,
   removeGroupMember,
   revokeAdminInvite,
+  revokeDoctorInvite,
   subscribeGroupMembers,
+  updateGroupSettings,
 } from '../services/labpassService';
+import { logAuditEvent } from '../services/collabService';
 import { extractFriendlyErrorMessage } from '../lib/firebase';
 import {
   copyToClipboard,
   formatAdminPayload,
+  formatDoctorPayload,
   getInitials,
   isVerifiedOwner,
   shareText,
@@ -61,6 +72,20 @@ export function TeamTab({
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [revokingInvite, setRevokingInvite] = useState(false);
 
+  const [doctorInviteCode, setDoctorInviteCode] = useState<string | null>(null);
+  const [generatingDoctorInvite, setGeneratingDoctorInvite] = useState(false);
+  const [copiedDoctorInvite, setCopiedDoctorInvite] = useState(false);
+  const [revokingDoctorInvite, setRevokingDoctorInvite] = useState(false);
+
+  const [maxAdminsInput, setMaxAdminsInput] = useState(String(group.maxAdmins || DEFAULT_MAX_ADMINS));
+  const [allowDoctorsInput, setAllowDoctorsInput] = useState(group.allowDoctors !== false);
+  const [savingSettings, setSavingSettings] = useState(false);
+
+  useEffect(() => {
+    setMaxAdminsInput(String(group.maxAdmins || DEFAULT_MAX_ADMINS));
+    setAllowDoctorsInput(group.allowDoctors !== false);
+  }, [group.id, group.maxAdmins, group.allowDoctors]);
+
   useEffect(() => {
     setLoading(true);
     setError(null);
@@ -78,13 +103,52 @@ export function TeamTab({
     return unsub;
   }, [group.id]);
 
-  const adminCount = Math.min(group.adminCount || group.adminUids.length || 1, MAX_ADMINS);
-  const canAddAdmin = adminCount < MAX_ADMINS;
+  const maxAdmins = group.maxAdmins || DEFAULT_MAX_ADMINS;
+  const allowDoctors = group.allowDoctors !== false;
+  const adminCount = group.adminCount || group.adminUids.length || 1;
+  const canAddAdmin = adminCount < maxAdmins;
+  const fillPct = Math.min(100, Math.round((adminCount / Math.max(1, maxAdmins)) * 100));
   const invitePayload = inviteCode ? formatAdminPayload(inviteCode) : '';
+  const doctorInvitePayload = doctorInviteCode ? formatDoctorPayload(doctorInviteCode) : '';
 
   const showTempMessage = (msg: string) => {
     setActionMsg(msg);
     setTimeout(() => setActionMsg(null), 2600);
+  };
+
+  const handleSaveSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isExclusiveOwner) return;
+    const parsedMax = Math.round(Number(maxAdminsInput));
+    if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > MAX_ALLOWED_ADMINS) {
+      setError(`Max admins must be between 1 and ${MAX_ALLOWED_ADMINS}.`);
+      return;
+    }
+    if (parsedMax < adminCount) {
+      setError(`Cannot set max admins below current admin count (${adminCount}).`);
+      return;
+    }
+    setSavingSettings(true);
+    setError(null);
+    try {
+      await updateGroupSettings(user, group.id, {
+        maxAdmins: parsedMax,
+        allowDoctors: allowDoctorsInput,
+      });
+      await logAuditEvent(
+        user,
+        group.id,
+        group.name,
+        'owner',
+        'SETTINGS_UPDATED',
+        `Set max admins to ${parsedMax} and doctor access to ${allowDoctorsInput ? 'enabled' : 'disabled'}.`
+      );
+      showTempMessage('Group settings saved.');
+    } catch (err) {
+      setError(extractFriendlyErrorMessage(err, 'Could not save group settings.'));
+    } finally {
+      setSavingSettings(false);
+    }
   };
 
   const handleGenerateInvite = async () => {
@@ -94,10 +158,84 @@ export function TeamTab({
     try {
       const code = await createAdminInvite(user, group);
       setInviteCode(code);
+      await logAuditEvent(
+        user,
+        group.id,
+        group.name,
+        'owner',
+        'ADMIN_INVITE_CREATED',
+        `Created admin invite code ${code}.`,
+        code
+      );
     } catch (err) {
       setError(extractFriendlyErrorMessage(err, 'Could not create admin invite.'));
     } finally {
       setGeneratingInvite(false);
+    }
+  };
+
+  const handleGenerateDoctorInvite = async () => {
+    if (!isExclusiveOwner) return;
+    setGeneratingDoctorInvite(true);
+    setError(null);
+    try {
+      const code = await createDoctorInvite(user, group);
+      setDoctorInviteCode(code);
+      await logAuditEvent(
+        user,
+        group.id,
+        group.name,
+        'owner',
+        'DOCTOR_INVITE_CREATED',
+        `Created doctor invite code ${code}.`,
+        code
+      );
+    } catch (err) {
+      setError(extractFriendlyErrorMessage(err, 'Could not create doctor invite.'));
+    } finally {
+      setGeneratingDoctorInvite(false);
+    }
+  };
+
+  const handleRevokeDoctorInvite = async () => {
+    if (!isExclusiveOwner || !doctorInviteCode) return;
+    setRevokingDoctorInvite(true);
+    setError(null);
+    try {
+      await revokeDoctorInvite(doctorInviteCode);
+      await logAuditEvent(
+        user,
+        group.id,
+        group.name,
+        'owner',
+        'DOCTOR_INVITE_REVOKED',
+        `Revoked doctor invite code ${doctorInviteCode}.`,
+        doctorInviteCode
+      );
+      setDoctorInviteCode(null);
+      showTempMessage('Doctor invite revoked.');
+    } catch (err) {
+      setError(extractFriendlyErrorMessage(err, 'Could not revoke doctor invite.'));
+    } finally {
+      setRevokingDoctorInvite(false);
+    }
+  };
+
+  const handleCopyDoctorInvite = async () => {
+    if (!doctorInviteCode) return;
+    const ok = await copyToClipboard(doctorInviteCode);
+    if (ok) {
+      setCopiedDoctorInvite(true);
+      setTimeout(() => setCopiedDoctorInvite(false), 1800);
+    }
+  };
+
+  const handleShareDoctorInvite = async () => {
+    if (!doctorInviteCode) return;
+    const text = `Join ${group.name} as a Doctor on LabPass\nDoctor Invite Code: ${doctorInviteCode}\nQR Payload: ${doctorInvitePayload}`;
+    const res = await shareText(`${group.name} — Doctor Invite`, text);
+    if (res === 'copied') {
+      showTempMessage('Doctor invite details copied.');
     }
   };
 
@@ -189,24 +327,27 @@ export function TeamTab({
           <div>
             <h2 className="text-base font-semibold text-[#112426]">Admin capacity</h2>
             <p className="mt-0.5 text-xs text-[#526669]">
-              Up to {MAX_ADMINS} admins per lab group. Visitors are unlimited.
+              Up to {maxAdmins} {maxAdmins === 1 ? 'admin' : 'admins'} for this lab group. Visitors are unlimited.
             </p>
           </div>
           <span className="font-mono text-sm font-bold text-[#0B6A6C] tabular-nums shrink-0">
-            {adminCount}/{MAX_ADMINS}
+            {adminCount}/{maxAdmins}
           </span>
         </div>
 
-        {/* 5-segment slot bar */}
-        <div className="mt-4 grid grid-cols-5 gap-2" aria-label={`${adminCount} of ${MAX_ADMINS} admin slots filled`}>
-          {Array.from({ length: MAX_ADMINS }).map((_, idx) => (
-            <div
-              key={idx}
-              className={`h-2.5 rounded-full transition-colors ${
-                idx < adminCount ? 'bg-[#0B6A6C]' : 'bg-[#E6ECEC]'
-              }`}
-            />
-          ))}
+        {/* Dynamic capacity bar */}
+        <div
+          className="mt-4 h-2.5 w-full rounded-full bg-[#E6ECEC] overflow-hidden"
+          role="progressbar"
+          aria-valuenow={adminCount}
+          aria-valuemin={0}
+          aria-valuemax={maxAdmins}
+          aria-label={`${adminCount} of ${maxAdmins} admin slots filled`}
+        >
+          <div
+            className="h-full bg-[#0B6A6C] rounded-full transition-all"
+            style={{ width: `${fillPct}%` }}
+          />
         </div>
 
         {isExclusiveOwner ? (
@@ -226,7 +367,7 @@ export function TeamTab({
             </button>
             {!canAddAdmin && (
               <span className="text-xs text-[#B45309] font-medium">
-                All {MAX_ADMINS} admin slots are in use.
+                All {maxAdmins} admin slots are in use. Increase limit below if needed.
               </span>
             )}
           </div>
@@ -234,7 +375,7 @@ export function TeamTab({
           <div className="mt-4 flex items-start gap-2.5 rounded-xl bg-[#F4F7F7] border border-[#E4EBEB] px-3.5 py-3 text-xs text-[#526669]">
             <Shield className="w-4 h-4 text-[#0B6A6C] shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Only the app owner can manage admins (creating admin invites, promoting visitors to admin, moving admins to visitor, or removing other admins).
+              Only the app owner can manage admins, doctors, and group limits.
             </p>
           </div>
         )}
@@ -310,6 +451,119 @@ export function TeamTab({
         )}
       </section>
 
+      {/* Owner-Only: Doctor Invite QR Card */}
+      {isExclusiveOwner && (
+        <section className="bg-white border border-[#DDE5E5] rounded-2xl p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h2 className="text-base font-semibold text-[#112426] flex items-center gap-2">
+                <Stethoscope className="w-4 h-4 text-[#0B6A6C]" />
+                Doctor access &amp; QR invite
+              </h2>
+              <p className="mt-0.5 text-xs text-[#526669]">
+                Doctors use a separate invite code ({`LABPASS:D:...`}) and sign in with their own email &amp; password.
+              </p>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[10px] font-bold tracking-wide shrink-0 ${
+                allowDoctors ? 'bg-[#E8F3F3] text-[#0B6A6C]' : 'bg-[#F4F7F7] text-[#6E8285]'
+              }`}
+            >
+              {allowDoctors ? 'ENABLED' : 'OFF'}
+            </span>
+          </div>
+
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              disabled={!allowDoctors || generatingDoctorInvite}
+              onClick={() => void handleGenerateDoctorInvite()}
+              className="min-h-[46px] px-5 rounded-xl bg-white border border-[#0B6A6C]/45 text-[#0B6A6C] text-sm font-semibold hover:bg-[#E8F3F3] disabled:opacity-50 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              {generatingDoctorInvite ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Stethoscope className="w-4 h-4" />
+              )}
+              {doctorInviteCode ? 'New Doctor Invite' : 'Create Doctor Invite'}
+            </button>
+            {!allowDoctors && (
+              <span className="text-xs text-[#6E8285]">
+                Turn on Doctor access in Owner Controls below first.
+              </span>
+            )}
+          </div>
+
+          {doctorInviteCode && (
+            <div className="mt-5 pt-5 border-t border-[#E9EFEF]">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#0B6A6C]">Active doctor invite</p>
+                  <p className="font-mono text-lg font-bold tracking-wider text-[#112426] mt-0.5 tabular-nums">
+                    {doctorInviteCode}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDoctorInviteCode(null)}
+                  aria-label="Hide doctor invite card"
+                  className="min-h-[38px] min-w-[38px] rounded-lg flex items-center justify-center text-[#526669] hover:bg-[#F4F7F7] cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 flex flex-col sm:flex-row items-center gap-5">
+                <div className="p-3 bg-white border border-[#0B6A6C]/30 rounded-2xl shrink-0">
+                  <QRCodeSVG
+                    value={doctorInvitePayload}
+                    size={148}
+                    level="M"
+                    fgColor="#0B6A6C"
+                    bgColor="#FFFFFF"
+                  />
+                </div>
+                <div className="flex-1 w-full space-y-2.5 text-center sm:text-left">
+                  <p className="font-mono text-xs text-[#526669] break-all">
+                    {doctorInvitePayload}
+                  </p>
+                  <p className="text-xs text-[#6E8285] leading-relaxed">
+                    Doctors scan this pass to view patient histories by date, write patient-visible reports, and discuss privately using @username mentions.
+                  </p>
+                  <div className="flex flex-wrap gap-2 justify-center sm:justify-start pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyDoctorInvite()}
+                      className="min-h-[42px] px-3.5 rounded-xl bg-[#F4F7F7] text-[#112426] text-xs font-semibold hover:bg-[#E7EDED] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {copiedDoctorInvite ? <Check className="w-3.5 h-3.5 text-[#0D7A56]" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedDoctorInvite ? 'Copied' : 'Copy code'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleShareDoctorInvite()}
+                      className="min-h-[42px] px-3.5 rounded-xl bg-[#E8F3F3] text-[#0B6A6C] text-xs font-semibold hover:bg-[#d7ebeb] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
+                      Share
+                    </button>
+                    <button
+                      type="button"
+                      disabled={revokingDoctorInvite}
+                      onClick={() => void handleRevokeDoctorInvite()}
+                      className="min-h-[42px] px-3.5 rounded-xl text-[#B91C1C] text-xs font-semibold hover:bg-[#FDECEC] inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      Revoke
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {actionMsg && (
         <div className="p-3 rounded-xl bg-[#ECF7F2] text-xs font-medium text-[#0D7A56]">
           {actionMsg}
@@ -341,6 +595,7 @@ export function TeamTab({
               const isOwner = m.userId === group.ownerId;
               const isSelf = m.userId === user.uid;
               const isAdmin = m.role === 'admin';
+              const isDoctor = m.role === 'doctor';
               const isBusy = busyUid === m.userId;
 
               return (
@@ -351,7 +606,11 @@ export function TeamTab({
                   <div className="flex items-center gap-3 min-w-0">
                     <div
                       className={`w-10 h-10 rounded-full flex items-center justify-center text-xs font-semibold shrink-0 ${
-                        isAdmin ? 'bg-[#0B6A6C] text-white' : 'bg-[#E8F3F3] text-[#0B6A6C]'
+                        isAdmin
+                          ? 'bg-[#0B6A6C] text-white'
+                          : isDoctor
+                          ? 'bg-white border-2 border-[#0B6A6C] text-[#0B6A6C]'
+                          : 'bg-[#E8F3F3] text-[#0B6A6C]'
                       }`}
                     >
                       {getInitials(m.displayName)}
@@ -364,19 +623,27 @@ export function TeamTab({
                       <p className="text-xs text-[#526669] flex items-center gap-1.5">
                         {isAdmin ? (
                           <Shield className="w-3 h-3 text-[#0B6A6C]" />
+                        ) : isDoctor ? (
+                          <Stethoscope className="w-3 h-3 text-[#0B6A6C]" />
                         ) : (
                           <Users className="w-3 h-3 text-[#6E8285]" />
                         )}
-                        <span className={isAdmin ? 'text-[#0B6A6C] font-medium' : ''}>
-                          {isOwner ? 'Owner · Admin' : isAdmin ? 'Admin' : 'Visitor'}
+                        <span className={isAdmin || isDoctor ? 'text-[#0B6A6C] font-medium' : ''}>
+                          {isOwner
+                            ? 'Owner · Admin'
+                            : isAdmin
+                            ? 'Admin'
+                            : isDoctor
+                            ? 'Doctor'
+                            : 'Visitor'}
                         </span>
                       </p>
                     </div>
                   </div>
 
-                  {!isOwner && !isSelf && (isExclusiveOwner || !isAdmin) && (
+                  {!isOwner && !isSelf && (isExclusiveOwner || (!isAdmin && !isDoctor)) && (
                     <div className="flex items-center gap-2 shrink-0 ml-auto">
-                      {isExclusiveOwner && (
+                      {isExclusiveOwner && !isDoctor && (
                         isAdmin ? (
                           <button
                             type="button"
@@ -419,12 +686,12 @@ export function TeamTab({
 
       {/* Exclusive Owner Controls (hopehayder0@gmail.com ONLY) */}
       {isExclusiveOwner && (
-        <section dir="ltr" lang="en" className="bg-white border border-[#DDE5E5] rounded-2xl p-5 space-y-4">
+        <section dir="ltr" lang="en" className="bg-white border border-[#DDE5E5] rounded-2xl p-5 space-y-5">
           <div className="flex items-start justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-[#112426]">Owner Controls</h3>
               <p className="mt-0.5 text-xs text-[#526669]">
-                Temporarily lock visitor access or permanently delete this lab group.
+                Configure admin capacity, doctor access, visitor lock, or delete this group.
               </p>
             </div>
             {group.isLocked && (
@@ -434,6 +701,48 @@ export function TeamTab({
               </span>
             )}
           </div>
+
+          <form
+            onSubmit={(e) => void handleSaveSettings(e)}
+            className="p-4 rounded-xl bg-[#F8FAFA] border border-[#E4EBEB] space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+              <div>
+                <label htmlFor="team-max-admins" className="block text-xs font-semibold text-[#112426] mb-1">
+                  Max admins (1–{MAX_ALLOWED_ADMINS})
+                </label>
+                <input
+                  id="team-max-admins"
+                  type="number"
+                  min={Math.max(1, adminCount)}
+                  max={MAX_ALLOWED_ADMINS}
+                  value={maxAdminsInput}
+                  onChange={(e) => setMaxAdminsInput(e.target.value)}
+                  className="w-full min-h-[42px] px-3 rounded-xl border border-[#DDE5E5] bg-white font-mono text-sm text-[#112426] focus:outline-none focus:border-[#0B6A6C]"
+                />
+              </div>
+
+              <label className="flex items-center gap-2.5 min-h-[42px] px-3 rounded-xl border border-[#DDE5E5] bg-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={allowDoctorsInput}
+                  onChange={(e) => setAllowDoctorsInput(e.target.checked)}
+                  className="w-4 h-4 accent-[#0B6A6C]"
+                />
+                <span className="text-xs font-semibold text-[#112426]">
+                  Allow Doctors in this group
+                </span>
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={savingSettings}
+              className="min-h-[40px] px-4 rounded-xl bg-[#0B6A6C] text-white text-xs font-semibold hover:bg-[#085456] disabled:opacity-55 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {savingSettings && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              Save Group Settings
+            </button>
+          </form>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <button

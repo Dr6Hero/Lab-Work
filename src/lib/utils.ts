@@ -1,13 +1,17 @@
 import type { User } from 'firebase/auth';
 import {
   ADMIN_QR_PREFIX,
+  DOCTOR_QR_PREFIX,
+  MAX_AVATAR_BASE64_CHARS,
   MAX_BASE64_CHARS,
   MAX_IMAGE_DIMENSION,
   MAX_SEARCH_TOKENS,
   OWNER_EMAIL,
   VISITOR_QR_PREFIX,
   type FirestoreTimestamp,
+  type LabResult,
   type ParsedScanPayload,
+  type PatientGroup,
 } from '../types';
 
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -45,6 +49,69 @@ export function formatAdminPayload(inviteCode: string): string {
   return `${ADMIN_QR_PREFIX}${inviteCode.trim().toUpperCase()}`;
 }
 
+export function formatDoctorPayload(inviteCode: string): string {
+  return `${DOCTOR_QR_PREFIX}${inviteCode.trim().toUpperCase()}`;
+}
+
+export function cleanUsername(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]/g, '')
+    .slice(0, 32);
+}
+
+export function extractMentions(text: string): string[] {
+  const matches = text.match(/@([a-zA-Z0-9._-]{2,32})/g) || [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of matches) {
+    const u = raw.slice(1).toLowerCase();
+    if (!seen.has(u)) {
+      seen.add(u);
+      out.push(u);
+    }
+  }
+  return out;
+}
+
+export function sortResultsNewestFirst(results: LabResult[]): LabResult[] {
+  return [...results].sort((a, b) => {
+    const dCmp = (b.testDate || '').localeCompare(a.testDate || '');
+    if (dCmp !== 0) return dCmp;
+    return getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt);
+  });
+}
+
+export function groupResultsByPatient(results: LabResult[]): PatientGroup[] {
+  const map = new Map<string, LabResult[]>();
+  for (const r of results) {
+    const key = (r.fileNumberLower || r.fileNumber.trim().toLowerCase() || r.id).trim();
+    const list = map.get(key);
+    if (list) list.push(r);
+    else map.set(key, [r]);
+  }
+  const groups: PatientGroup[] = [];
+  for (const list of map.values()) {
+    const sorted = sortResultsNewestFirst(list);
+    const latest = sorted[0];
+    groups.push({
+      fileNumber: latest.fileNumber,
+      fileNumberLower: latest.fileNumberLower || latest.fileNumber.toLowerCase(),
+      patientName: latest.patientName,
+      patientNameLower: latest.patientNameLower || latest.patientName.toLowerCase(),
+      visits: sorted,
+      latest,
+    });
+  }
+  return groups.sort((a, b) => {
+    const dCmp = (b.latest.testDate || '').localeCompare(a.latest.testDate || '');
+    if (dCmp !== 0) return dCmp;
+    return getTimestampMillis(b.latest.createdAt) - getTimestampMillis(a.latest.createdAt);
+  });
+}
+
 export function parseLabPassPayload(raw: string): ParsedScanPayload {
   const trimmed = raw.trim();
   const upper = trimmed.toUpperCase();
@@ -59,6 +126,13 @@ export function parseLabPassPayload(raw: string): ParsedScanPayload {
     return {
       type: 'admin',
       code: cleanCodeInput(trimmed.slice(ADMIN_QR_PREFIX.length)),
+      raw: trimmed,
+    };
+  }
+  if (upper.startsWith(DOCTOR_QR_PREFIX)) {
+    return {
+      type: 'doctor',
+      code: cleanCodeInput(trimmed.slice(DOCTOR_QR_PREFIX.length)),
       raw: trimmed,
     };
   }
@@ -270,6 +344,36 @@ export async function compressImageToJpegBase64(file: File): Promise<CompressedP
   }
 
   throw new Error('Image is too large even after compression. Please choose a smaller photo.');
+}
+
+/**
+ * Compresses a doctor/admin profile avatar to a small square JPEG (<= 120KB base64).
+ */
+export async function compressAvatarToBase64(file: File): Promise<string> {
+  const dataUrl = await readFileAsDataUrl(file);
+  const img = await loadImageElement(dataUrl);
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Image compression is unavailable on this browser.');
+
+  const side = Math.min(img.naturalWidth, img.naturalHeight);
+  const sx = (img.naturalWidth - side) / 2;
+  const sy = (img.naturalHeight - side) / 2;
+
+  for (const dim of [320, 240, 180]) {
+    canvas.width = dim;
+    canvas.height = dim;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, dim, dim);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, dim, dim);
+    for (const q of [0.8, 0.65, 0.5]) {
+      const raw = canvas.toDataURL('image/jpeg', q).replace(/^data:image\/jpeg;base64,/, '');
+      if (raw.length <= MAX_AVATAR_BASE64_CHARS) {
+        return raw;
+      }
+    }
+  }
+  throw new Error('Profile photo is too large. Please choose a smaller image.');
 }
 
 export async function copyToClipboard(text: string): Promise<boolean> {

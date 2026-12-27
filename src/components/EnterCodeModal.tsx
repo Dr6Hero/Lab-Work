@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Loader2, Shield, Users, X } from 'lucide-react';
+import { Loader2, Shield, Stethoscope, Users, X } from 'lucide-react';
 import { parseLabPassPayload } from '../lib/utils';
 import { getTranslations, type AppLang } from '../lib/i18n';
 import type { MemberRole } from '../types';
@@ -29,18 +29,22 @@ export function EnterCodeModal({
     setCodeInput(val);
     setError(null);
     const parsed = parseLabPassPayload(val);
-    if (parsed.type === 'admin') {
-      setMode('admin');
-    } else if (parsed.type === 'visitor') {
-      setMode('visitor');
-    }
+    if (parsed.type === 'admin') setMode('admin');
+    else if (parsed.type === 'doctor') setMode('doctor');
+    else if (parsed.type === 'visitor') setMode('visitor');
   };
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = parseLabPassPayload(codeInput);
     const effectiveMode: MemberRole =
-      parsed.type === 'admin' ? 'admin' : parsed.type === 'visitor' ? 'visitor' : mode;
+      parsed.type === 'admin'
+        ? 'admin'
+        : parsed.type === 'doctor'
+        ? 'doctor'
+        : parsed.type === 'visitor'
+        ? 'visitor'
+        : mode;
 
     if (parsed.code.length < 4) {
       setError(t.invalidCodeError);
@@ -75,9 +79,7 @@ export function EnterCodeModal({
             <h2 className="text-lg font-semibold text-[#112426]">{t.enterCodeModalTitle}</h2>
             <p className="mt-0.5 text-xs text-[#526669]">
               {t.enterCodeModalSubPrefix}{' '}
-              <span dir="ltr" className="font-mono inline-block">LABPASS:V:</span>
-              {' / '}
-              <span dir="ltr" className="font-mono inline-block">LABPASS:A:</span>
+              <span dir="ltr" className="font-mono inline-block">V: / A: / D:</span>
             </p>
           </div>
           <button
@@ -90,12 +92,12 @@ export function EnterCodeModal({
           </button>
         </div>
 
-        {/* Visitor vs Admin Invite toggle */}
-        <div className="mt-5 grid grid-cols-2 gap-1 p-1 bg-[#F4F7F7] rounded-xl">
+        {/* Visitor vs Doctor vs Admin Invite toggle */}
+        <div className="mt-5 grid grid-cols-3 gap-1 p-1 bg-[#F4F7F7] rounded-xl">
           <button
             type="button"
             onClick={() => setMode('visitor')}
-            className={`min-h-[42px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[42px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
               mode === 'visitor'
                 ? 'bg-white text-[#112426] shadow-xs'
                 : 'text-[#526669] hover:text-[#112426]'
@@ -106,8 +108,20 @@ export function EnterCodeModal({
           </button>
           <button
             type="button"
+            onClick={() => setMode('doctor')}
+            className={`min-h-[42px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
+              mode === 'doctor'
+                ? 'bg-white text-[#0B6A6C] shadow-xs'
+                : 'text-[#526669] hover:text-[#112426]'
+            }`}
+          >
+            <Stethoscope className="w-3.5 h-3.5" />
+            {t.doctorInviteToggle}
+          </button>
+          <button
+            type="button"
             onClick={() => setMode('admin')}
-            className={`min-h-[42px] px-3 rounded-lg text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+            className={`min-h-[42px] px-2 rounded-lg text-[11px] font-semibold inline-flex items-center justify-center gap-1 transition-all cursor-pointer ${
               mode === 'admin'
                 ? 'bg-white text-[#0B6A6C] shadow-xs'
                 : 'text-[#526669] hover:text-[#112426]'
@@ -121,7 +135,11 @@ export function EnterCodeModal({
         <form onSubmit={(e) => void handleFormSubmit(e)} className="mt-4 space-y-4">
           <div>
             <label htmlFor="manual-code" className="block text-xs font-semibold text-[#112426] mb-1.5">
-              {mode === 'admin' ? t.codeLabelAdmin : t.codeLabelVisitor}
+              {mode === 'admin'
+                ? t.codeLabelAdmin
+                : mode === 'doctor'
+                ? t.codeLabelDoctor
+                : t.codeLabelVisitor}
             </label>
             <input
               id="manual-code"
@@ -161,8 +179,10 @@ export function EnterCodeModal({
               {submitting
                 ? t.joining
                 : mode === 'admin'
-                  ? t.joinAsAdmin
-                  : t.joinAsVisitor}
+                ? t.joinAsAdmin
+                : mode === 'doctor'
+                ? t.joinAsDoctor
+                : t.joinAsVisitor}
             </button>
           </div>
         </form>

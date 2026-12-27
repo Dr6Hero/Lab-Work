@@ -2,19 +2,28 @@ import { useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   ChevronRight,
+  History,
   KeyRound,
   Loader2,
   LogOut,
+  MessageSquare,
   Plus,
   QrCode,
   Shield,
+  Stethoscope,
   Users,
   X,
 } from 'lucide-react';
-import type { Membership } from '../types';
+import {
+  DEFAULT_MAX_ADMINS,
+  MAX_ALLOWED_ADMINS,
+  type MemberRole,
+  type Membership,
+  type PublicProfile,
+} from '../types';
 import { createLabGroup } from '../services/labpassService';
 import { extractFriendlyErrorMessage } from '../lib/firebase';
-import { getInitials, isVerifiedOwner } from '../lib/utils';
+import { getInitials, isVerifiedOwner, toImageDataUrl } from '../lib/utils';
 import { getTranslations, translateRole, type AppLang } from '../lib/i18n';
 import { PWAInstallButton } from './PWAInstall';
 import { NotificationBellButton } from './NotificationBellButton';
@@ -23,15 +32,20 @@ import { WebsiteQrCard } from './WebsiteQrCard';
 
 interface GroupsHubProps {
   user: User;
+  currentProfile?: PublicProfile | null;
   memberships: Membership[];
   loading: boolean;
   error: string | null;
   unreadAnnouncements: number;
+  openRequestsCount?: number;
   lang: AppLang;
   showLanguageToggle: boolean;
   onToggleLanguage: () => void;
   onOpenAnnouncements: () => void;
-  onSelectGroup: (groupId: string, roleHint: 'admin' | 'visitor', nameHint: string) => void;
+  onOpenAuditLog?: () => void;
+  onOpenChangeRequests?: () => void;
+  onOpenProfile?: () => void;
+  onSelectGroup: (groupId: string, roleHint: MemberRole, nameHint: string) => void;
   onOpenScanner: () => void;
   onOpenEnterCode: () => void;
   onSignOut: () => void;
@@ -39,20 +53,29 @@ interface GroupsHubProps {
 
 export function GroupsHub({
   user,
+  currentProfile,
   memberships,
   loading,
   error,
   unreadAnnouncements,
+  openRequestsCount = 0,
   lang,
   showLanguageToggle,
   onToggleLanguage,
   onOpenAnnouncements,
+  onOpenAuditLog,
+  onOpenChangeRequests,
+  onOpenProfile,
   onSelectGroup,
   onOpenScanner,
   onOpenEnterCode,
   onSignOut,
 }: GroupsHubProps) {
   const canCreateGroup = isVerifiedOwner(user);
+  const displayLabel = (currentProfile?.displayName || user.displayName || '').trim();
+  const avatarSrc = currentProfile?.photoBase64
+    ? toImageDataUrl(currentProfile.photoBase64, 'image/jpeg')
+    : '';
   const effectiveLang: AppLang = showLanguageToggle ? lang : 'en';
   const t = getTranslations(effectiveLang);
 
@@ -60,18 +83,30 @@ export function GroupsHub({
   const [showWebsiteQr, setShowWebsiteQr] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [groupDesc, setGroupDesc] = useState('');
+  const [maxAdmins, setMaxAdmins] = useState(String(DEFAULT_MAX_ADMINS));
+  const [allowDoctors, setAllowDoctors] = useState(true);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canCreateGroup) return;
+    const parsedMax = Math.round(Number(maxAdmins));
+    if (!Number.isFinite(parsedMax) || parsedMax < 1 || parsedMax > MAX_ALLOWED_ADMINS) {
+      setCreateError(`Max admins must be between 1 and ${MAX_ALLOWED_ADMINS}.`);
+      return;
+    }
     setCreateError(null);
     setCreating(true);
     try {
-      const created = await createLabGroup(user, groupName, groupDesc);
+      const created = await createLabGroup(user, groupName, groupDesc, {
+        maxAdmins: parsedMax,
+        allowDoctors,
+      });
       setGroupName('');
       setGroupDesc('');
+      setMaxAdmins(String(DEFAULT_MAX_ADMINS));
+      setAllowDoctors(true);
       setShowCreate(false);
       onSelectGroup(created.id, 'admin', created.name);
     } catch (err) {
@@ -126,39 +161,84 @@ export function GroupsHub({
         {/* Account greeting */}
         <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="w-11 h-11 rounded-full bg-[#E8F3F3] text-[#0B6A6C] font-semibold text-sm flex items-center justify-center shrink-0">
-              {getInitials(user.displayName || user.email || 'LP')}
+            <div className="w-11 h-11 rounded-full bg-[#E8F3F3] text-[#0B6A6C] font-semibold text-sm flex items-center justify-center shrink-0 overflow-hidden border border-[#DDE5E5]">
+              {avatarSrc ? (
+                <img
+                  src={avatarSrc}
+                  alt={displayLabel || 'Profile'}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                getInitials(displayLabel || 'LP')
+              )}
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#112426] truncate">
                 {t.isAr
-                  ? t.hubGreeting(user.displayName || 'بك')
+                  ? t.hubGreeting(displayLabel || 'بك')
                   : 'Your lab groups'}
               </h1>
-              <p className="text-xs sm:text-sm text-[#526669] truncate">
-                {user.displayName || (t.isAr ? 'مستخدم مسجل' : 'Signed in')}
-                {user.email ? (
-                  <>
-                    {' · '}
-                    <span dir="ltr">{user.email}</span>
-                  </>
-                ) : null}
+              <div className="text-xs sm:text-sm text-[#526669] truncate flex items-center gap-1.5 flex-wrap">
+                {currentProfile?.username ? (
+                  <span dir="ltr" className="font-medium text-[#112426]">
+                    @{currentProfile.username}
+                  </span>
+                ) : (
+                  <span>{displayLabel || (t.isAr ? 'مستخدم مسجل' : 'LabPass User')}</span>
+                )}
                 {canCreateGroup && (
                   <>
-                    {' · '}
+                    <span>·</span>
                     <span className="text-[#0B6A6C] font-semibold">Owner</span>
                   </>
                 )}
-              </p>
+                {canCreateGroup && onOpenProfile && (
+                  <>
+                    <span>·</span>
+                    <button
+                      type="button"
+                      onClick={onOpenProfile}
+                      className="text-xs font-medium text-[#0B6A6C] hover:underline cursor-pointer"
+                    >
+                      {currentProfile?.username ? 'Edit profile' : 'Set @username'}
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
 
           {canCreateGroup && (
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onOpenChangeRequests && (
+                <button
+                  type="button"
+                  onClick={onOpenChangeRequests}
+                  className="relative inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-white border border-[#DDE5E5] text-[#112426] text-xs font-semibold hover:bg-[#F8FAFA] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MessageSquare className="w-4 h-4 text-[#0B6A6C]" />
+                  Requests
+                  {openRequestsCount > 0 && (
+                    <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-[#B45309] text-white text-[10px] font-bold flex items-center justify-center">
+                      {openRequestsCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              {onOpenAuditLog && (
+                <button
+                  type="button"
+                  onClick={onOpenAuditLog}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-xl bg-white border border-[#DDE5E5] text-[#112426] text-xs font-semibold hover:bg-[#F8FAFA] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <History className="w-4 h-4 text-[#0B6A6C]" />
+                  Audit Log
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setShowWebsiteQr(true)}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-white border border-[#0B6A6C]/35 text-[#0B6A6C] text-sm font-semibold hover:bg-[#E8F3F3] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 rounded-xl bg-white border border-[#0B6A6C]/35 text-[#0B6A6C] text-xs font-semibold hover:bg-[#E8F3F3] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <QrCode className="w-4 h-4" />
                 Website QR
@@ -169,7 +249,7 @@ export function GroupsHub({
                   setCreateError(null);
                   setShowCreate(true);
                 }}
-                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-xl bg-[#0B6A6C] text-white text-sm font-semibold hover:bg-[#085456] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-xl bg-[#0B6A6C] text-white text-xs sm:text-sm font-semibold hover:bg-[#085456] active:scale-[0.99] transition-all whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 Create Lab Group
@@ -276,6 +356,7 @@ export function GroupsHub({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {memberships.map((m) => {
                 const isAdmin = m.role === 'admin';
+                const isDoctor = m.role === 'doctor';
                 return (
                   <button
                     key={m.groupId}
@@ -285,10 +366,20 @@ export function GroupsHub({
                   >
                     <div
                       className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
-                        isAdmin ? 'bg-[#0B6A6C] text-white' : 'bg-[#E8F3F3] text-[#0B6A6C]'
+                        isAdmin
+                          ? 'bg-[#0B6A6C] text-white'
+                          : isDoctor
+                          ? 'bg-white border-2 border-[#0B6A6C] text-[#0B6A6C]'
+                          : 'bg-[#E8F3F3] text-[#0B6A6C]'
                       }`}
                     >
-                      {isAdmin ? <Shield className="w-5 h-5" /> : <Users className="w-5 h-5" />}
+                      {isAdmin ? (
+                        <Shield className="w-5 h-5" />
+                      ) : isDoctor ? (
+                        <Stethoscope className="w-5 h-5" />
+                      ) : (
+                        <Users className="w-5 h-5" />
+                      )}
                     </div>
 
                     <div className="flex-1 min-w-0">
@@ -296,7 +387,7 @@ export function GroupsHub({
                         {m.groupName}
                       </p>
                       <p className="mt-0.5 text-xs text-[#526669] flex items-center gap-1.5 flex-wrap">
-                        <span className={isAdmin ? 'text-[#0B6A6C] font-semibold' : ''}>
+                        <span className={isAdmin || isDoctor ? 'text-[#0B6A6C] font-semibold' : ''}>
                           {translateRole(m.role, effectiveLang)}
                         </span>
                         <span aria-hidden="true">·</span>
@@ -372,13 +463,42 @@ export function GroupsHub({
                 </label>
                 <textarea
                   id="group-desc"
-                  rows={3}
+                  rows={2}
                   maxLength={500}
                   value={groupDesc}
                   onChange={(e) => setGroupDesc(e.target.value)}
                   placeholder="Branch location, hours, or instructions for visitors."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#DDE5E5] bg-white text-sm text-[#112426] placeholder:text-[#8E9FA2] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] resize-none"
                 />
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end">
+                <div>
+                  <label htmlFor="group-max-admins" className="block text-xs font-semibold text-[#112426] mb-1.5">
+                    Max admins (1–{MAX_ALLOWED_ADMINS})
+                  </label>
+                  <input
+                    id="group-max-admins"
+                    type="number"
+                    min={1}
+                    max={MAX_ALLOWED_ADMINS}
+                    required
+                    value={maxAdmins}
+                    onChange={(e) => setMaxAdmins(e.target.value)}
+                    className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#DDE5E5] bg-white font-mono text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C]"
+                  />
+                </div>
+                <label className="flex items-center gap-2.5 min-h-[44px] px-3 rounded-xl border border-[#DDE5E5] bg-[#F8FAFA] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={allowDoctors}
+                    onChange={(e) => setAllowDoctors(e.target.checked)}
+                    className="w-4 h-4 accent-[#0B6A6C]"
+                  />
+                  <span className="text-xs font-semibold text-[#112426]">
+                    Allow Doctors
+                  </span>
+                </label>
               </div>
 
               {createError && (

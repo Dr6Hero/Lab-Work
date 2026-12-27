@@ -16,7 +16,9 @@ import {
   ANNOUNCEMENT_TITLE_MAX,
   ANNOUNCEMENT_TITLE_MIN,
   type Announcement,
+  type AnnouncementAudience,
   type AnnouncementPriority,
+  type Membership,
 } from '../types';
 import {
   createAnnouncement,
@@ -32,6 +34,9 @@ interface AnnouncementsModalProps {
   loading: boolean;
   error: string | null;
   lang?: AppLang;
+  activeGroupId?: string;
+  activeGroupName?: string;
+  availableGroups?: Membership[];
   onClose: () => void;
 }
 
@@ -66,12 +71,22 @@ const PRIORITY_META: Record<
 
 const PRIORITIES: AnnouncementPriority[] = ['NORMAL', 'IMPORTANT', 'URGENT'];
 
+const AUDIENCES: { value: AnnouncementAudience; label: string }[] = [
+  { value: 'ALL', label: 'Everyone' },
+  { value: 'PATIENTS', label: 'Patients' },
+  { value: 'ADMINS', label: 'Admins' },
+  { value: 'DOCTORS', label: 'Doctors' },
+];
+
 export function AnnouncementsModal({
   user,
   announcements,
   loading,
   error,
   lang = 'en',
+  activeGroupId,
+  activeGroupName,
+  availableGroups = [],
   onClose,
 }: AnnouncementsModalProps) {
   const isOwner = isVerifiedOwner(user);
@@ -82,6 +97,10 @@ export function AnnouncementsModal({
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
   const [priority, setPriority] = useState<AnnouncementPriority>('NORMAL');
+  const [audience, setAudience] = useState<AnnouncementAudience>('ALL');
+  const [selectedGroupIds, setSelectedGroupIds] = useState<string[]>(
+    activeGroupId ? [activeGroupId] : availableGroups.map((g) => g.groupId)
+  );
   const [sending, setSending] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [sentNotice, setSentNotice] = useState<string | null>(null);
@@ -89,6 +108,15 @@ export function AnnouncementsModal({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const allSelected =
+    availableGroups.length > 0 && selectedGroupIds.length === availableGroups.length;
+
+  const toggleGroupSelection = (gid: string) => {
+    setSelectedGroupIds((prev) =>
+      prev.includes(gid) ? prev.filter((id) => id !== gid) : [...prev, gid]
+    );
+  };
 
   const handleSend = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -104,6 +132,15 @@ export function AnnouncementsModal({
       setFormError(`Message must be at least ${ANNOUNCEMENT_BODY_MIN} characters.`);
       return;
     }
+    const targetGroupIds = activeGroupId
+      ? [activeGroupId]
+      : allSelected
+      ? []
+      : selectedGroupIds;
+    if (!activeGroupId && availableGroups.length > 0 && selectedGroupIds.length === 0) {
+      setFormError('Select at least one lab group (or Select All).');
+      return;
+    }
 
     setSending(true);
     setFormError(null);
@@ -113,11 +150,17 @@ export function AnnouncementsModal({
         title: cleanTitle,
         body: cleanBody,
         priority,
+        targetAudience: audience,
+        targetGroupIds: targetGroupIds.length > 0 ? targetGroupIds : undefined,
       });
       setTitle('');
       setBody('');
       setPriority('NORMAL');
-      setSentNotice('Notification sent to everyone.');
+      setSentNotice(
+        audience === 'ALL'
+          ? 'Notification sent.'
+          : `Notification sent to ${audience.toLowerCase()}.`
+      );
       setTimeout(() => setSentNotice(null), 2600);
     } catch (err) {
       setFormError(extractFriendlyErrorMessage(err, 'Could not send announcement.'));
@@ -189,10 +232,74 @@ export function AnnouncementsModal({
           {isOwner && (
             <section dir="ltr" lang="en" className="p-4 rounded-2xl bg-[#F8FAFA] border border-[#DDE5E5]">
               <h3 className="text-sm font-semibold text-[#112426] mb-3">
-                Send Notification to Everyone
+                {activeGroupName
+                  ? `Send Notification in ${activeGroupName}`
+                  : 'Send Targeted Notification'}
               </h3>
 
               <form onSubmit={(e) => void handleSend(e)} className="space-y-3">
+                <div>
+                  <span className="block text-[11px] font-semibold text-[#526669] mb-1.5">
+                    Target Audience
+                  </span>
+                  <div className="grid grid-cols-4 gap-1 p-1 bg-white border border-[#DDE5E5] rounded-xl">
+                    {AUDIENCES.map((a) => (
+                      <button
+                        key={a.value}
+                        type="button"
+                        onClick={() => setAudience(a.value)}
+                        className={`min-h-[36px] px-1.5 rounded-lg text-[11px] font-semibold transition-colors cursor-pointer ${
+                          audience === a.value
+                            ? 'bg-[#0B6A6C] text-white'
+                            : 'text-[#526669] hover:text-[#112426]'
+                        }`}
+                      >
+                        {a.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {!activeGroupId && availableGroups.length > 0 && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <span className="text-[11px] font-semibold text-[#526669]">
+                        Target Groups ({selectedGroupIds.length}/{availableGroups.length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedGroupIds(
+                            allSelected ? [] : availableGroups.map((g) => g.groupId)
+                          )
+                        }
+                        className="text-[11px] font-semibold text-[#0B6A6C] hover:underline cursor-pointer"
+                      >
+                        {allSelected ? 'Clear all' : 'Select all'}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-2 bg-white border border-[#DDE5E5] rounded-xl">
+                      {availableGroups.map((g) => {
+                        const checked = selectedGroupIds.includes(g.groupId);
+                        return (
+                          <button
+                            key={g.groupId}
+                            type="button"
+                            onClick={() => toggleGroupSelection(g.groupId)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                              checked
+                                ? 'bg-[#E8F3F3] border-[#0B6A6C]/40 text-[#0B6A6C]'
+                                : 'bg-[#F8FAFA] border-[#DDE5E5] text-[#526669]'
+                            }`}
+                          >
+                            {g.groupName}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <span className="block text-[11px] font-semibold text-[#526669] mb-1.5">
                     Priority
@@ -294,7 +401,7 @@ export function AnnouncementsModal({
                   ) : (
                     <Send className="w-4 h-4" />
                   )}
-                  {sending ? 'Sending...' : 'Send Notification to Everyone'}
+                  {sending ? 'Sending...' : `Send to ${audience === 'ALL' ? 'Everyone' : audience.charAt(0) + audience.slice(1).toLowerCase()}`}
                 </button>
               </form>
             </section>
@@ -351,9 +458,24 @@ export function AnnouncementsModal({
                     <article key={item.id} className="p-4 space-y-2">
                       <div className="flex items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <div className={`inline-flex items-center gap-1.5 text-xs font-semibold ${meta.textClass}`}>
+                          <div className={`inline-flex items-center gap-1.5 text-xs font-semibold flex-wrap ${meta.textClass}`}>
                             <PriorityIcon className="w-3.5 h-3.5 shrink-0" />
                             <span>{translatePriority(item.priority, effectiveLang)}</span>
+                            {item.type === 'CRITICAL_RESULT' && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#FDECEC] text-[#B91C1C] text-[10px] font-bold">
+                                {t.criticalAlertBadge}
+                              </span>
+                            )}
+                            {item.type === 'MENTION' && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#E8F3F3] text-[#0B6A6C] text-[10px] font-bold">
+                                {t.mentionBadge}
+                              </span>
+                            )}
+                            {item.targetAudience && item.targetAudience !== 'ALL' && isOwner && (
+                              <span className="px-1.5 py-0.5 rounded bg-[#F4F7F7] text-[#526669] text-[10px] font-bold">
+                                {item.targetAudience}
+                              </span>
+                            )}
                             <span aria-hidden="true" className="text-[#C5D1D1]">·</span>
                             <span dir="ltr" className="font-normal text-[#6E8285]">
                               {formatTimestampDate(item.createdAt)}

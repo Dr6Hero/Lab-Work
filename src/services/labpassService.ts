@@ -27,13 +27,15 @@ import {
   ANNOUNCEMENT_BODY_MIN,
   ANNOUNCEMENT_TITLE_MAX,
   ANNOUNCEMENT_TITLE_MIN,
-  MAX_ADMINS,
+  DEFAULT_MAX_ADMINS,
+  MAX_ALLOWED_ADMINS,
   MAX_ATTACHMENTS,
   MAX_BASE64_CHARS,
   MAX_METRICS,
   type AdminInviteDoc,
   type Announcement,
   type AnnouncementInput,
+  type DoctorInviteDoc,
   type GroupMember,
   type JoinCodeDoc,
   type JoinOutcome,
@@ -207,10 +209,24 @@ async function generateUniqueAdminInviteCode(): Promise<string> {
   return generateCode(10);
 }
 
+async function generateUniqueDoctorInviteCode(): Promise<string> {
+  for (let i = 0; i < 6; i++) {
+    const candidate = generateCode(8);
+    try {
+      const existing = await getDoc(doc(db, 'doctor_invites', candidate));
+      if (!existing.exists()) return candidate;
+    } catch {
+      return candidate;
+    }
+  }
+  return generateCode(10);
+}
+
 export async function createLabGroup(
   user: User,
   name: string,
-  description: string
+  description: string,
+  options?: { maxAdmins?: number; allowDoctors?: boolean }
 ): Promise<LabGroup> {
   if (!isVerifiedOwner(user)) {
     throw new Error('Only the verified LabPass owner account can create new lab groups.');
@@ -221,6 +237,10 @@ export async function createLabGroup(
   if (!cleanName) {
     throw new Error('Please enter a lab group name.');
   }
+
+  const requestedMax = Math.round(Number(options?.maxAdmins ?? DEFAULT_MAX_ADMINS));
+  const maxAdmins = Math.min(MAX_ALLOWED_ADMINS, Math.max(1, Number.isFinite(requestedMax) ? requestedMax : DEFAULT_MAX_ADMINS));
+  const allowDoctors = options?.allowDoctors !== false;
 
   const groupRef = doc(collection(db, 'groups'));
   const groupId = groupRef.id;
@@ -235,6 +255,10 @@ export async function createLabGroup(
     joinCode,
     adminUids: [user.uid],
     adminCount: 1,
+    maxAdmins,
+    allowDoctors,
+    doctorUids: [],
+    doctorCount: 0,
     memberCount: 1,
     isLocked: false,
     createdAt: serverTimestamp(),
@@ -523,8 +547,9 @@ export async function joinGroupAsAdmin(user: User, rawInviteCode: string): Promi
     throw new Error('This lab group is temporarily locked by the owner. Please try again later.');
   }
 
-  if (currentGroup && currentGroup.adminCount >= MAX_ADMINS && !currentGroup.adminUids.includes(user.uid)) {
-    throw new Error(`This lab group already has the maximum of ${MAX_ADMINS} admins.`);
+  const groupAdminLimit = currentGroup?.maxAdmins || DEFAULT_MAX_ADMINS;
+  if (currentGroup && currentGroup.adminCount >= groupAdminLimit && !currentGroup.adminUids.includes(user.uid)) {
+    throw new Error(`This lab group already has the maximum of ${groupAdminLimit} admins.`);
   }
 
   const displayName = (user.displayName || user.email?.split('@')[0] || 'Admin').slice(0, 120);
@@ -660,8 +685,9 @@ export async function createAdminInvite(
   user: User,
   group: LabGroup
 ): Promise<string> {
-  if (group.adminCount >= MAX_ADMINS) {
-    throw new Error(`Maximum of ${MAX_ADMINS} admins reached for this group.`);
+  const limitCount = group.maxAdmins || DEFAULT_MAX_ADMINS;
+  if (group.adminCount >= limitCount) {
+    throw new Error(`Maximum of ${limitCount} admins reached for this group.`);
   }
   const inviteCode = await generateUniqueAdminInviteCode();
   const path = `admin_invites/${inviteCode}`;
@@ -687,20 +713,225 @@ export async function revokeAdminInvite(inviteCode: string): Promise<void> {
   }
 }
 
+export async function createDoctorInvite(
+  user: User,
+  group: LabGroup
+): Promise<string> {
+  if (!isVerifiedOwner(user)) {
+    throw new Error('Only the verified LabPass owner can create doctor invites.');
+  }
+  if (group.allowDoctors === false) {
+    throw new Error('Enable Doctor Access in group settings before creating a doctor invite.');
+  }
+  const inviteCode = await generateUniqueDoctorInviteCode();
+  const path = `doctor_invites/${inviteCode}`;
+  try {
+    await setDoc(doc(db, 'doctor_invites', inviteCode), {
+      groupId: group.id,
+      groupName: group.name,
+      createdBy: user.uid,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+  return inviteCode;
+}
+
+export async function revokeDoctorInvite(inviteCode: string): Promise<void> {
+  const path = `doctor_invites/${inviteCode}`;
+  try {
+    await deleteDoc(doc(db, 'doctor_invites', inviteCode));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function joinGroupAsDoctor(
+  user: User,
+  rawCode: string
+): Promise<JoinOutcome> {
+  const inviteCode = cleanCodeInput(rawCode);
+  if (!inviteCode) {
+    throw new Error('Please enter a valid doctor invite code.');
+  }
+
+  let inviteDoc: DoctorInviteDoc | null = null;
+  try {
+    const snap = await getDocFromServer(doc(db, 'doctor_invites', inviteCode));
+    if (snap.exists()) inviteDoc = snap.data() as DoctorInviteDoc;
+  } catch (error) {
+    if (isPermissionDeniedError(error)) {
+      throw new Error('Doctor invite code was not found or access was denied. Verify the Firestore rules include doctor_invites.');
+    }
+    handleFirestoreError(error, OperationType.GET, `doctor_invites/${inviteCode}`);
+  }
+  if (!inviteDoc?.groupId) {
+    throw new Error('No lab group matches that doctor invite code.');
+  }
+
+  const groupId = inviteDoc.groupId;
+  const groupName = inviteDoc.groupName || 'Lab Group';
+  const memberRef = doc(db, 'groups', groupId, 'members', user.uid);
+  const membershipRef = doc(db, 'users', user.uid, 'memberships', groupId);
+
+  let currentGroup: LabGroup | null = null;
+  try {
+    const gSnap = await getDocFromServer(doc(db, 'groups', groupId));
+    if (gSnap.exists()) currentGroup = { id: gSnap.id, ...(gSnap.data() as Omit<LabGroup, 'id'>) };
+  } catch {
+    // proceed with invite fallback
+  }
+
+  if (currentGroup && currentGroup.allowDoctors === false && !isVerifiedOwner(user)) {
+    throw new Error('Doctor access is currently disabled for this lab group.');
+  }
+  if (currentGroup?.isLocked === true && !isVerifiedOwner(user)) {
+    throw new Error('This lab group is temporarily locked by the owner. Please try again later.');
+  }
+
+  const resolvedJoinCode = currentGroup?.joinCode || '';
+  let existingMember: GroupMember | null = null;
+  let membershipExists = false;
+  try {
+    const mSnap = await getDocFromServer(memberRef);
+    if (mSnap.exists()) existingMember = mSnap.data() as GroupMember;
+  } catch {
+    existingMember = null;
+  }
+  try {
+    const memSnap = await getDocFromServer(membershipRef);
+    membershipExists = memSnap.exists();
+  } catch {
+    membershipExists = false;
+  }
+
+  const displayName = (user.displayName || user.email?.split('@')[0] || 'Doctor').slice(0, 120);
+  const batch = writeBatch(db);
+  if (existingMember?.role === 'doctor') {
+    if (membershipExists) {
+      batch.update(membershipRef, {
+        groupName,
+        role: 'doctor',
+        joinCode: resolvedJoinCode,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(membershipRef, {
+        userId: user.uid,
+        groupId,
+        groupName,
+        role: 'doctor',
+        joinCode: resolvedJoinCode,
+        joinedAt: existingMember.joinedAt || serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return { groupId, groupName, role: 'doctor', joinCode: resolvedJoinCode, alreadyMember: true };
+  }
+
+  if (existingMember) {
+    batch.update(memberRef, {
+      displayName,
+      role: 'doctor',
+      inviteCode,
+      updatedAt: serverTimestamp(),
+    });
+    const groupUpdate: Record<string, unknown> = {
+      doctorUids: arrayUnion(user.uid),
+      doctorCount: increment(1),
+      updatedAt: serverTimestamp(),
+    };
+    if (existingMember.role === 'admin') {
+      groupUpdate.adminUids = arrayRemove(user.uid);
+      groupUpdate.adminCount = increment(-1);
+    }
+    batch.update(doc(db, 'groups', groupId), groupUpdate);
+  } else {
+    batch.set(memberRef, {
+      userId: user.uid,
+      groupId,
+      displayName,
+      role: 'doctor',
+      inviteCode,
+      joinedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    batch.update(doc(db, 'groups', groupId), {
+      doctorUids: arrayUnion(user.uid),
+      doctorCount: increment(1),
+      memberCount: increment(1),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  if (membershipExists) {
+    batch.update(membershipRef, {
+      groupName,
+      role: 'doctor',
+      joinCode: resolvedJoinCode,
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    batch.set(membershipRef, {
+      userId: user.uid,
+      groupId,
+      groupName,
+      role: 'doctor',
+      joinCode: resolvedJoinCode,
+      joinedAt: existingMember?.joinedAt || serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `groups/${groupId}`);
+  }
+
+  return { groupId, groupName, role: 'doctor', joinCode: resolvedJoinCode, alreadyMember: false };
+}
+
+export async function updateGroupSettings(
+  user: User,
+  groupId: string,
+  updates: { maxAdmins?: number; allowDoctors?: boolean }
+): Promise<void> {
+  if (!isVerifiedOwner(user)) {
+    throw new Error('Only the verified LabPass owner can update group settings.');
+  }
+  const payload: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof updates.maxAdmins === 'number' && Number.isFinite(updates.maxAdmins)) {
+    payload.maxAdmins = Math.min(MAX_ALLOWED_ADMINS, Math.max(1, Math.round(updates.maxAdmins)));
+  }
+  if (typeof updates.allowDoctors === 'boolean') {
+    payload.allowDoctors = updates.allowDoctors;
+  }
+  try {
+    await updateDoc(doc(db, 'groups', groupId), payload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `groups/${groupId}`);
+  }
+}
+
 export function subscribeGroupMembers(
   groupId: string,
   onData: (members: GroupMember[]) => void,
   onError: (err: Error) => void
 ): Unsubscribe {
   const path = `groups/${groupId}/members`;
-  const q = query(collection(db, 'groups', groupId, 'members'), limit(100));
+  const q = query(collection(db, 'groups', groupId, 'members'), limit(150));
+  const roleRank = (r: MemberRole) => (r === 'admin' ? 0 : r === 'doctor' ? 1 : 2);
   return onSnapshot(
     q,
     (snap) => {
       const members = snap.docs
         .map((d) => d.data() as GroupMember)
         .sort((a, b) => {
-          if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+          const diff = roleRank(a.role) - roleRank(b.role);
+          if (diff !== 0) return diff;
           return a.displayName.localeCompare(b.displayName);
         });
       onData(members);
@@ -717,8 +948,9 @@ export function subscribeGroupMembers(
 
 export async function promoteMemberToAdmin(group: LabGroup, member: GroupMember): Promise<void> {
   if (member.role === 'admin') return;
-  if (group.adminCount >= MAX_ADMINS) {
-    throw new Error(`This group already has ${MAX_ADMINS}/${MAX_ADMINS} admins.`);
+  const limitCount = group.maxAdmins || DEFAULT_MAX_ADMINS;
+  if (group.adminCount >= limitCount) {
+    throw new Error(`This group already has ${limitCount}/${limitCount} admins.`);
   }
 
   const runBatch = async (includeMembership: boolean) => {
@@ -818,6 +1050,9 @@ export async function removeGroupMember(group: LabGroup, member: GroupMember): P
     if (member.role === 'admin') {
       groupUpdate.adminUids = arrayRemove(member.userId);
       groupUpdate.adminCount = increment(-1);
+    } else if (member.role === 'doctor') {
+      groupUpdate.doctorUids = arrayRemove(member.userId);
+      groupUpdate.doctorCount = increment(-1);
     }
     batch.update(doc(db, 'groups', group.id), groupUpdate);
     if (includeMembership) {
@@ -859,6 +1094,9 @@ export async function leaveGroup(user: User, group: LabGroup, role: MemberRole):
   if (role === 'admin') {
     groupUpdate.adminUids = arrayRemove(user.uid);
     groupUpdate.adminCount = increment(-1);
+  } else if (role === 'doctor') {
+    groupUpdate.doctorUids = arrayRemove(user.uid);
+    groupUpdate.doctorCount = increment(-1);
   }
   batch.update(doc(db, 'groups', group.id), groupUpdate);
 
@@ -943,6 +1181,55 @@ export async function searchLabResultsByToken(
     return results;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function searchLabResultsByDateRange(
+  groupId: string,
+  dateFrom: string,
+  dateTo: string
+): Promise<LabResult[]> {
+  const path = `groups/${groupId}/lab_results`;
+  try {
+    const q = query(collection(db, 'groups', groupId, 'lab_results'), limit(200));
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<LabResult, 'id'>) }))
+      .filter((r) => {
+        const d = (r.testDate || '').trim();
+        if (!d) return false;
+        if (dateFrom && d < dateFrom) return false;
+        if (dateTo && d > dateTo) return false;
+        return true;
+      })
+      .sort((a, b) => (b.testDate || '').localeCompare(a.testDate || ''));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function fetchPatientHistoryByFileNumber(
+  groupId: string,
+  fileNumber: string
+): Promise<LabResult[]> {
+  const lower = fileNumber.trim().toLowerCase();
+  if (!lower) return [];
+  try {
+    const q = query(
+      collection(db, 'groups', groupId, 'lab_results'),
+      where('fileNumberLower', '==', lower),
+      limit(50)
+    );
+    const snap = await getDocs(q);
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as Omit<LabResult, 'id'>) }))
+      .sort((a, b) => {
+        const dCmp = (b.testDate || '').localeCompare(a.testDate || '');
+        if (dCmp !== 0) return dCmp;
+        return getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt);
+      });
+  } catch {
+    return [];
   }
 }
 
@@ -1208,7 +1495,8 @@ export async function createAnnouncement(
   user: User,
   input: AnnouncementInput
 ): Promise<string> {
-  if (!isVerifiedOwner(user)) {
+  const isSystemAlert = input.type === 'CRITICAL_RESULT' || input.type === 'MENTION';
+  if (!isSystemAlert && !isVerifiedOwner(user)) {
     throw new Error('Only the verified LabPass owner account can send broadcast notifications.');
   }
 
@@ -1222,22 +1510,67 @@ export async function createAnnouncement(
   }
 
   const ref = doc(collection(db, 'announcements'));
-  const senderName = (user.displayName || user.email?.split('@')[0] || 'LabPass Owner').slice(0, 120);
+  const senderName = (user.displayName || user.email?.split('@')[0] || 'LabPass').slice(0, 120);
+
+  const payload: Record<string, unknown> = {
+    title,
+    body,
+    priority: input.priority,
+    senderUid: user.uid,
+    senderName,
+    createdAt: serverTimestamp(),
+  };
+  if (input.targetAudience && input.targetAudience !== 'ALL') {
+    payload.targetAudience = input.targetAudience;
+  }
+  if (input.targetGroupIds && input.targetGroupIds.length > 0) {
+    payload.targetGroupIds = input.targetGroupIds;
+  }
+  if (input.type && input.type !== 'ANNOUNCEMENT') {
+    payload.type = input.type;
+  }
+  if (input.relatedGroupId) {
+    payload.relatedGroupId = input.relatedGroupId;
+  }
+  if (input.relatedResultId) {
+    payload.relatedResultId = input.relatedResultId;
+  }
+  if (input.mentionedUserId) {
+    payload.mentionedUserId = input.mentionedUserId;
+  }
 
   try {
-    await setDoc(ref, {
-      title,
-      body,
-      priority: input.priority,
-      senderUid: user.uid,
-      senderName,
-      createdAt: serverTimestamp(),
-    });
+    await setDoc(ref, payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `announcements/${ref.id}`);
   }
 
   return ref.id;
+}
+
+export async function createCriticalResultAlert(
+  user: User,
+  groupId: string,
+  groupName: string,
+  resultId: string,
+  patientName: string,
+  fileNumber: string,
+  testName: string
+): Promise<void> {
+  try {
+    await createAnnouncement(user, {
+      title: `Critical result: ${fileNumber}`.slice(0, ANNOUNCEMENT_TITLE_MAX),
+      body: `${patientName} — ${testName} in ${groupName} was flagged CRITICAL.`.slice(0, ANNOUNCEMENT_BODY_MAX),
+      priority: 'URGENT',
+      targetAudience: 'DOCTORS',
+      targetGroupIds: [groupId],
+      type: 'CRITICAL_RESULT',
+      relatedGroupId: groupId,
+      relatedResultId: resultId,
+    });
+  } catch {
+    // Non-fatal alert failure if rules haven't been updated yet
+  }
 }
 
 export async function deleteAnnouncement(

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   ImagePlus,
@@ -113,6 +113,16 @@ export function LabResultFormModal({
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [activeLookupField, setActiveLookupField] = useState<'file' | 'name' | null>(null);
+  const lookupBlurTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (lookupBlurTimerRef.current !== null) {
+        window.clearTimeout(lookupBlurTimerRef.current);
+      }
+    };
+  }, []);
 
   const existingPhotoCount = existing?.attachmentCount || 0;
   const totalPhotoCount = existingPhotoCount + pendingPapers.length;
@@ -168,7 +178,120 @@ export function LabResultFormModal({
 
   const trimmedFileLower = fileNumber.trim().toLowerCase();
   const trimmedNameLower = patientName.trim().toLowerCase();
-  const otherResults = existingResults.filter((r) => r.id !== existing?.id);
+  const otherResults = useMemo(
+    () => existingResults.filter((r) => r.id !== existing?.id),
+    [existingResults, existing?.id]
+  );
+
+  // Deduplicated directory of existing patients for smart paired autocomplete
+  const uniquePatients = useMemo(() => {
+    interface PatientOption {
+      key: string;
+      fileNumber: string;
+      patientName: string;
+      patientType: PatientType;
+      latestDate: string;
+      visitCount: number;
+    }
+    const map = new Map<string, PatientOption>();
+    for (const r of otherResults) {
+      const fClean = r.fileNumber.trim();
+      const nClean = r.patientName.trim();
+      if (!fClean && !nClean) continue;
+      const fKey = (r.fileNumberLower || fClean.toLowerCase()).trim();
+      const nKey = (r.patientNameLower || nClean.toLowerCase()).trim();
+      const key = fKey ? `f:${fKey}` : `n:${nKey}`;
+      const rDate = r.testDate || '';
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, {
+          key,
+          fileNumber: fClean,
+          patientName: nClean,
+          patientType: r.patientType || 'REGULAR',
+          latestDate: rDate,
+          visitCount: 1,
+        });
+      } else {
+        prev.visitCount += 1;
+        if (!prev.fileNumber && fClean) prev.fileNumber = fClean;
+        if (!prev.patientName && nClean) prev.patientName = nClean;
+        if (rDate >= prev.latestDate) {
+          prev.latestDate = rDate;
+          if (r.patientType) prev.patientType = r.patientType;
+        }
+      }
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      b.latestDate.localeCompare(a.latestDate)
+    );
+  }, [otherResults]);
+
+  const getMatchingPatients = (rawQuery: string) => {
+    const q = rawQuery.trim().toLowerCase();
+    if (!q || isNewVisit || existing) return [];
+    const scored = uniquePatients
+      .map((p) => {
+        const f = p.fileNumber.toLowerCase();
+        const n = p.patientName.toLowerCase();
+        const fileExact = f && f === q;
+        const nameExact = n && n === q;
+        const fileStarts = f && f.startsWith(q);
+        const nameStarts = n && n.startsWith(q);
+        const fileContains = f && f.includes(q);
+        const nameContains = n && n.includes(q);
+        if (!fileContains && !nameContains) return null;
+        let score = 1;
+        if (fileExact || nameExact) score = 4;
+        else if (fileStarts || nameStarts) score = 3;
+        else if (fileContains) score = 2;
+        return { p, score };
+      })
+      .filter((x): x is { p: (typeof uniquePatients)[number]; score: number } => x !== null)
+      .sort((a, b) => b.score - a.score || b.p.latestDate.localeCompare(a.p.latestDate));
+    return scored.slice(0, 6).map((x) => x.p);
+  };
+
+  const fileSuggestions = useMemo(
+    () => (activeLookupField === 'file' ? getMatchingPatients(fileNumber) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeLookupField, fileNumber, uniquePatients, isNewVisit, existing]
+  );
+
+  const nameSuggestions = useMemo(
+    () => (activeLookupField === 'name' ? getMatchingPatients(patientName) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeLookupField, patientName, uniquePatients, isNewVisit, existing]
+  );
+
+  const handleLookupFocus = (field: 'file' | 'name') => {
+    if (isNewVisit || existing) return;
+    if (lookupBlurTimerRef.current !== null) {
+      window.clearTimeout(lookupBlurTimerRef.current);
+      lookupBlurTimerRef.current = null;
+    }
+    setActiveLookupField(field);
+  };
+
+  const handleLookupBlur = () => {
+    lookupBlurTimerRef.current = window.setTimeout(() => {
+      setActiveLookupField(null);
+    }, 160);
+  };
+
+  const applySuggestedPatient = (p: (typeof uniquePatients)[number]) => {
+    if (lookupBlurTimerRef.current !== null) {
+      window.clearTimeout(lookupBlurTimerRef.current);
+      lookupBlurTimerRef.current = null;
+    }
+    setFileNumber(p.fileNumber);
+    setPatientName(p.patientName);
+    setPatientType(p.patientType);
+    setReturnPrompt(null);
+    setError(null);
+    setActiveLookupField(null);
+  };
+
   const existingByFile =
     !isNewVisit && trimmedFileLower && !trimmedNameLower
       ? otherResults.find(
@@ -320,26 +443,78 @@ export function LabResultFormModal({
           {/* Scrollable body */}
           <form
             id="lab-result-form"
+            autoComplete="off"
             onSubmit={(e) => void handleSubmit(e)}
             className="flex-1 overflow-y-auto px-5 py-5 space-y-4"
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div className="relative">
                 <label htmlFor="res-file" className="block text-xs font-semibold text-[#112426] mb-1.5">
                   File number <span className="font-normal text-[#6E8285]">(optional if name entered)</span>
                 </label>
                 <input
                   id="res-file"
+                  name="labpass_file_lookup"
                   type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  data-form-type="other"
                   readOnly={isNewVisit}
                   maxLength={64}
                   value={fileNumber}
-                  onChange={(e) => setFileNumber(e.target.value)}
+                  onFocus={() => handleLookupFocus('file')}
+                  onBlur={handleLookupBlur}
+                  onChange={(e) => {
+                    setFileNumber(e.target.value);
+                    if (!isNewVisit && !existing) setActiveLookupField('file');
+                  }}
                   placeholder="e.g., LP-40291"
                   className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] font-mono text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
                     isNewVisit ? 'bg-[#F4F7F7] text-[#526669]' : ''
                   }`}
                 />
+                {fileSuggestions.length > 0 && (
+                  <div
+                    role="listbox"
+                    aria-label="Matching patients"
+                    className="absolute z-30 start-0 end-0 mt-1 bg-white border border-[#DDE5E5] rounded-xl shadow-lg overflow-hidden max-h-60 overflow-y-auto divide-y divide-[#EEF3F3]"
+                  >
+                    {fileSuggestions.map((p) => (
+                      <button
+                        key={p.key}
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          applySuggestedPatient(p);
+                        }}
+                        className="w-full px-3.5 py-2.5 text-start hover:bg-[#E8F3F3] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-[#112426] truncate">
+                            {p.patientName || p.fileNumber}
+                          </div>
+                          <div className="text-[11px] font-mono text-[#0B6A6C] truncate">
+                            {p.fileNumber || 'No file #'}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {p.patientType === 'OUTPATIENT' && (
+                            <span className="px-1.5 py-0.5 rounded bg-[#FEF5E7] text-[#B45309] text-[10px] font-bold">
+                              O.P
+                            </span>
+                          )}
+                          <span className="text-[10px] font-medium text-[#6E8285] tabular-nums">
+                            {p.visitCount} {p.visitCount === 1 ? 'visit' : 'visits'}
+                          </span>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>
@@ -356,22 +531,72 @@ export function LabResultFormModal({
               </div>
             </div>
 
-            <div>
+            <div className="relative">
               <label htmlFor="res-patient" className="block text-xs font-semibold text-[#112426] mb-1.5">
                 Patient name <span className="font-normal text-[#6E8285]">(optional if file # entered)</span>
               </label>
               <input
                 id="res-patient"
+                name="labpass_patient_lookup"
                 type="text"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                data-form-type="other"
                 readOnly={isNewVisit}
                 maxLength={120}
                 value={patientName}
-                onChange={(e) => setPatientName(e.target.value)}
+                onFocus={() => handleLookupFocus('name')}
+                onBlur={handleLookupBlur}
+                onChange={(e) => {
+                  setPatientName(e.target.value);
+                  if (!isNewVisit && !existing) setActiveLookupField('name');
+                }}
                 placeholder="e.g., Nadia Haddad"
                 className={`w-full min-h-[46px] px-3.5 rounded-xl border border-[#DDE5E5] text-sm text-[#112426] focus:outline-none focus:ring-2 focus:ring-[#0B6A6C]/25 focus:border-[#0B6A6C] ${
                   isNewVisit ? 'bg-[#F4F7F7] text-[#526669]' : ''
                 }`}
               />
+              {nameSuggestions.length > 0 && (
+                <div
+                  role="listbox"
+                  aria-label="Matching patients"
+                  className="absolute z-30 start-0 end-0 mt-1 bg-white border border-[#DDE5E5] rounded-xl shadow-lg overflow-hidden max-h-60 overflow-y-auto divide-y divide-[#EEF3F3]"
+                >
+                  {nameSuggestions.map((p) => (
+                    <button
+                      key={p.key}
+                      type="button"
+                      role="option"
+                      aria-selected={false}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        applySuggestedPatient(p);
+                      }}
+                      className="w-full px-3.5 py-2.5 text-start hover:bg-[#E8F3F3] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#112426] truncate">
+                          {p.patientName || p.fileNumber}
+                        </div>
+                        <div className="text-[11px] font-mono text-[#0B6A6C] truncate">
+                          {p.fileNumber || 'No file #'}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {p.patientType === 'OUTPATIENT' && (
+                          <span className="px-1.5 py-0.5 rounded bg-[#FEF5E7] text-[#B45309] text-[10px] font-bold">
+                            O.P
+                          </span>
+                        )}
+                        <span className="text-[10px] font-medium text-[#6E8285] tabular-nums">
+                          {p.visitCount} {p.visitCount === 1 ? 'visit' : 'visits'}
+                        </span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Patient type toggle: Regular vs Outpatient (O.P) */}
@@ -497,7 +722,10 @@ export function LabResultFormModal({
               </div>
             )}
 
-            {(existingByFile || existingByName) && !returnPrompt && (
+            {(existingByFile || existingByName) &&
+              !returnPrompt &&
+              fileSuggestions.length === 0 &&
+              nameSuggestions.length === 0 && (
               <div className="p-3 rounded-xl bg-[#E8F3F3] border border-[#0B6A6C]/25 flex items-center justify-between gap-2 flex-wrap">
                 <p className="text-xs text-[#112426]">
                   Existing record found:{' '}

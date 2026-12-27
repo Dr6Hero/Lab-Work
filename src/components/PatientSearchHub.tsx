@@ -5,7 +5,6 @@ import {
   ChevronRight,
   Image as ImageIcon,
   KeyRound,
-  LayoutGrid,
   Loader2,
   LogOut,
   Printer,
@@ -269,15 +268,6 @@ export function PatientSearchHub({
             <PWAInstallButton lang={lang} />
             <button
               type="button"
-              onClick={onOpenGroupsList}
-              aria-label={t.isAr ? 'مجموعاتي' : 'My Groups'}
-              className="inline-flex items-center gap-1.5 min-h-[38px] px-2.5 rounded-lg text-xs font-semibold text-[#0B6A6C] bg-[#E8F3F3] hover:bg-[#d7ebeb] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{t.isAr ? 'مجموعاتي' : 'Groups'}</span>
-            </button>
-            <button
-              type="button"
               onClick={onSignOut}
               aria-label={t.signOut}
               className="inline-flex items-center justify-center min-h-[38px] min-w-[38px] rounded-lg text-[#526669] hover:text-[#112426] hover:bg-[#F4F7F7] transition-colors cursor-pointer"
@@ -291,13 +281,13 @@ export function PatientSearchHub({
       <main className="flex-1 w-full max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-5">
         {/* Heading */}
         <section>
-          <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#112426]">
-            {t.isAr ? 'ابحث عن نتيجتك مباشرة' : 'Search your lab results'}
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[#112426]">
+            {t.isAr ? 'ابحث عن نتيجتك' : 'Search your result'}
           </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[#526669]">
+          <p className="mt-1 text-sm text-[#526669]">
             {t.isAr
-              ? 'اكتب اسمك أو رقم الملف فقط — يتم البحث تلقائياً في كل أقسام المختبر بدون الحاجة للانضمام لأي مجموعة.'
-              : 'Just type your name or file number — we search every unlocked lab section automatically without requiring a group code.'}
+              ? 'اكتب اسمك أو رقم الملف واضغط بحث.'
+              : 'Enter your name or file number and tap Search.'}
           </p>
         </section>
 
@@ -375,25 +365,23 @@ export function PatientSearchHub({
                 </button>
               </form>
 
-              {/* Optional group filter buttons */}
-              {searchableGroups.length > 1 && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-semibold text-[#6E8285]">
-                    {t.isAr ? 'تصفية اختيارية حسب القسم:' : 'Optional filter by section:'}
-                  </p>
-                  <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectGroupFilter('ALL')}
-                      className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                        selectedGroupId === 'ALL'
-                          ? 'bg-[#0B6A6C] text-white'
-                          : 'bg-[#F4F7F7] text-[#526669] hover:bg-[#E7EDED]'
-                      }`}
-                    >
-                      {t.isAr ? 'الكل' : 'All sections'}
-                    </button>
-                    {searchableGroups.map((g) => (
+              {/* Optional filter appears only AFTER results arrive from multiple sections */}
+              {hasSearched && new Set(results.map((r) => r.groupId)).size > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectGroupFilter('ALL')}
+                    className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                      selectedGroupId === 'ALL'
+                        ? 'bg-[#0B6A6C] text-white'
+                        : 'bg-[#F4F7F7] text-[#526669] hover:bg-[#E7EDED]'
+                    }`}
+                  >
+                    {t.isAr ? 'الكل' : 'All'}
+                  </button>
+                  {searchableGroups
+                    .filter((g) => results.some((r) => r.groupId === g.groupId) || selectedGroupId === g.groupId)
+                    .map((g) => (
                       <button
                         key={g.groupId}
                         type="button"
@@ -407,38 +395,9 @@ export function PatientSearchHub({
                         {g.groupName}
                       </button>
                     ))}
-                  </div>
                 </div>
               )}
             </section>
-
-            {/* Quiet optional staff/invite links */}
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#6E8285]">
-              <span>
-                {t.isAr
-                  ? 'هل لديك رمز دعوة للطاقم أو الطبيب أو اللابتوب؟'
-                  : 'Have a staff, doctor, or laptop invite code?'}
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onOpenScanner}
-                  className="font-semibold text-[#0B6A6C] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <QrCode className="w-3.5 h-3.5" />
-                  {t.isAr ? 'مسح رمز' : 'Scan'}
-                </button>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={onOpenEnterCode}
-                  className="font-semibold text-[#0B6A6C] hover:underline inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5" />
-                  {t.isAr ? 'إدخال رمز' : 'Enter code'}
-                </button>
-              </div>
-            </div>
 
             {error && (
               <div className="p-3.5 rounded-xl bg-[#FDECEC] text-xs text-[#B91C1C]" role="alert">
@@ -592,6 +551,26 @@ export function PatientSearchHub({
           </>
         )}
       </main>
+
+      <footer className="max-w-3xl mx-auto w-full px-4 sm:px-6 py-4 text-center">
+        <div className="inline-flex items-center gap-3 text-[11px] text-[#8E9FA2]">
+          <button
+            type="button"
+            onClick={onOpenEnterCode}
+            className="hover:text-[#0B6A6C] transition-colors cursor-pointer"
+          >
+            {t.isAr ? 'دخول الموظفين برمز دعوة' : 'Staff invite code'}
+          </button>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={onOpenScanner}
+            className="hover:text-[#0B6A6C] transition-colors cursor-pointer"
+          >
+            {t.isAr ? 'مسح رمز دعوة' : 'Scan invite'}
+          </button>
+        </div>
+      </footer>
 
       {selectedResult && (
         <LabResultDetailSheet
